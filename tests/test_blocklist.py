@@ -40,7 +40,13 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(domains.count("prefixed.example"), 1)
         self.assertNotIn("not a domain", domains)
         self.assertNotIn("https://bad.example/path", domains)
-        self.assertEqual(len(domains), 9)
+        self.assertEqual(len(domains), 18)
+
+    def test_every_domain_gets_a_subdomain_rule(self):
+        domains, _raw = blocklist.parse_text(SAMPLE)
+        for domain in ("ozon.ru", "2gis.ru", "icq.com", "example.com"):
+            self.assertIn(domain, domains)
+            self.assertIn(f"*.{domain}", domains)
 
     def test_empty_text(self):
         self.assertEqual(blocklist.parse_text(""), ([], 0))
@@ -48,11 +54,11 @@ class NormalizationTests(unittest.TestCase):
 
     def test_uppercase_and_trailing_dot_are_normalized(self):
         domains, _raw = blocklist.parse_text("OZON.RU.\nOzon.By\n")
-        self.assertEqual(domains, ["ozon.ru"])
+        self.assertEqual(domains, ["ozon.ru", "*.ozon.ru"])
 
     def test_punycode_domain_is_kept(self):
         domains, raw = blocklist.parse_text("nalog.xn--p1ai\n")
-        self.assertEqual(domains, ["nalog.xn--p1ai"])
+        self.assertEqual(domains, ["nalog.xn--p1ai", "*.nalog.xn--p1ai"])
         self.assertEqual(raw, 1)
 
     def test_wildcard_is_treated_like_its_base_domain(self):
@@ -62,7 +68,7 @@ class NormalizationTests(unittest.TestCase):
             blocklist.normalize_domains(
                 ["ozon.ru", "ozon.by", "*.ozon.com", "*.ozon.by"]
             ),
-            ["ozon.ru"],
+            ["ozon.ru", "*.ozon.ru"],
         )
 
     def test_wildcard_survives_when_brand_has_no_ru(self):
@@ -70,11 +76,11 @@ class NormalizationTests(unittest.TestCase):
         # another zone of the same brand: without .ru the whole group is kept.
         self.assertEqual(
             blocklist.normalize_domains(["*.ozon.com", "ozon.by"]),
-            ["*.ozon.com", "ozon.by"],
+            ["*.ozon.com", "ozon.by", "*.ozon.by"],
         )
         self.assertEqual(
             blocklist.normalize_domains(["*.ozon.com", "example.com"]),
-            ["*.ozon.com", "example.com"],
+            ["*.ozon.com", "example.com", "*.example.com"],
         )
 
 
@@ -127,7 +133,10 @@ class CacheTests(unittest.TestCase):
             "domains": ["ozon.by", "ozon.ru", "icq.com"],
         }), encoding="utf-8")
         loaded = blocklist.load_cache(self.path)
-        self.assertEqual(loaded.domains, ("ozon.ru", "icq.com"))
+        self.assertEqual(
+            loaded.domains,
+            ("ozon.ru", "*.ozon.ru", "icq.com", "*.icq.com"),
+        )
 
     def test_fetched_text(self):
         self.assertEqual(blocklist.fetched_text(datetime(2026, 11, 22, 4, 50)), "22.11 в 04:50")

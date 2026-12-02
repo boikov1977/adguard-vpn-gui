@@ -96,6 +96,7 @@ class ConfigParsingTests(unittest.TestCase):
         self.assertTrue(cfg.values["post_quantum"])
         self.assertIn(cfg.values["telemetry"], (None, False))
         self.assertIn(cfg.values["system_dns"], (None, True))
+        self.assertFalse(cfg.values["exclusions_tcp_early_ack"])
         self.assertEqual(cfg.values["update_channel"], "release")
         self.assertTrue(cfg.data_dir)
 

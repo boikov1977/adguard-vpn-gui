@@ -88,7 +88,12 @@ def unique_domains(lines) -> list[str]:
 
 
 def normalize_domains(domains) -> list[str]:
-    """Keep only ``.ru`` for brands that have it; keep the rest untouched."""
+    """Keep only ``.ru`` for brands that have it; add subdomain rules.
+
+    A bare domain only covers itself and ``www`` in the CLI, while site assets
+    live on other subdomains (``cdn2.ozone.ru``, ``static-basket-01.wbbasket.ru``).
+    Every kept domain therefore also gets a ``*.`` rule.
+    """
     groups: dict[str, list[str]] = {}
     order: list[str] = []
     for domain in unique_domains(domains):
@@ -104,7 +109,15 @@ def normalize_domains(domains) -> list[str]:
         group = groups[base]
         ru = [domain for domain in group if domain.endswith(".ru")]
         result.extend(ru if ru else group)
-    return result
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for domain in result:
+        wildcard = None if domain.startswith("*.") else f"*.{domain}"
+        for value in (domain, wildcard):
+            if value and value not in seen:
+                seen.add(value)
+                expanded.append(value)
+    return expanded
 
 
 def parse_text(text: str) -> tuple[list[str], int]:
@@ -140,12 +153,12 @@ def load_cache(path: str | Path | None = None) -> Blocklist | None:
     except (TypeError, ValueError):
         fetched_at = datetime.now()
     try:
-        raw_count = int(raw.get("raw_count") or len(cleaned))
+        raw_count = int(raw.get("raw_count") or 0)
     except (TypeError, ValueError):
-        raw_count = len(cleaned)
+        raw_count = 0
     return Blocklist(
         domains=tuple(cleaned),
-        raw_count=max(raw_count, len(cleaned)),
+        raw_count=raw_count,
         fetched_at=fetched_at,
         source=str(raw.get("source") or SOURCE_URL),
     )

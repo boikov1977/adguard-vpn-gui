@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from agvpn import pages  # noqa: E402
 from agvpn.pages import (  # noqa: E402
     ExclusionsPage, exclusion_control_state, exclusion_dns_hint_needed,
-    flow_columns,
+    exclusion_early_ack_hint_needed, flow_columns,
 )
 
 
@@ -80,6 +80,31 @@ class ExclusionDnsHintTests(unittest.TestCase):
 
     def test_no_hint_on_plain_resolv_conf(self):
         self.assertFalse(exclusion_dns_hint_needed(True, ["ozon.ru"], False))
+
+
+class ExclusionEarlyAckHintTests(unittest.TestCase):
+    def test_hint_when_early_ack_is_off_and_dns_is_hidden(self):
+        self.assertTrue(
+            exclusion_early_ack_hint_needed(False, ["ozon.ru"], True)
+        )
+
+    def test_no_hint_when_early_ack_already_on(self):
+        self.assertFalse(
+            exclusion_early_ack_hint_needed(True, ["ozon.ru"], True)
+        )
+
+    def test_no_hint_when_cli_does_not_know_the_setting(self):
+        self.assertFalse(
+            exclusion_early_ack_hint_needed(None, ["ozon.ru"], True)
+        )
+
+    def test_no_hint_without_exclusions(self):
+        self.assertFalse(exclusion_early_ack_hint_needed(False, [], True))
+
+    def test_no_hint_on_plain_resolv_conf(self):
+        self.assertFalse(
+            exclusion_early_ack_hint_needed(False, ["ozon.ru"], False)
+        )
 
 
 class _StubStyle:

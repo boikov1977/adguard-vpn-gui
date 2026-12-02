@@ -73,6 +73,16 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.4" date="2026-12-02">
+      <description>
+        <p xml:lang="ru">Исправлены исключённые сайты (ozon.ru, wildberries.ru)
+          при включённом VPN: GUI предлагает TCP early ACK, а список UnRKN
+          добавляет домены вместе с поддоменами и CDN.</p>
+        <p>Fixed excluded sites (ozon.ru, wildberries.ru) while the VPN is on:
+          the GUI offers TCP early ACK and the UnRKN list adds domains together
+          with their subdomains and CDNs.</p>
+      </description>
+    </release>
     <release version="1.2.3" date="2026-11-24">
       <description>
         <p xml:lang="ru">Кэш endpoint не привязывает старый адрес к новой

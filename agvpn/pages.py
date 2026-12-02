@@ -69,6 +69,16 @@ def exclusion_dns_hint_needed(system_dns: bool | None, items: list[str],
     return bool(system_dns) and bool(items) and stub
 
 
+def exclusion_early_ack_hint_needed(early_ack: bool | None, items: list[str],
+                                    stub: bool) -> bool:
+    """Pre-resolve is dead behind the stub, so exclusions need SNI matching.
+
+    ``None`` means the CLI does not know this setting (old version): stay quiet
+    instead of offering a command it will reject.
+    """
+    return early_ack is False and bool(items) and stub
+
+
 def flow_columns(width: int, min_wide_width: int = 820) -> int:
     """Column count for responsive card rows at the given content width."""
     if width <= 0:
@@ -735,6 +745,31 @@ class ExclusionsPage(Page):
         self.body.pack_start(dns_card, False, False, 0)
         self.dns_card = dns_card
 
+        ack_card = card(spacing=8, kind="banner")
+        ack_head = hbox(8)
+        ack_head.pack_start(icon("dialog-warning-symbolic", 18), False, False, 0)
+        ack_head.pack_start(label(_("Исключения могут не работать"), "title-strong"),
+                            False, False, 0)
+        ack_card.pack_start(ack_head, False, False, 0)
+        ack_card.pack_start(label(
+            _("CLI не видит системный DNS: systemd-resolved скрывает его за "
+              "127.0.0.53, поэтому адреса сайтов из списка не определяются. "
+              "Включите TCP early ACK — CLI будет распознавать сайт по имени "
+              "при подключении."),
+            "small muted", wrap=True, max_width=78,
+        ), False, False, 0)
+        ack_fix = Gtk.Button(label=_("Включить TCP early ACK"))
+        ack_fix.get_style_context().add_class("primary")
+        ack_fix.connect(
+            "clicked",
+            lambda *_: self.win.apply_setting("exclusions_tcp_early_ack", True),
+        )
+        ack_card.pack_start(ack_fix, False, False, 0)
+        ack_card.set_no_show_all(True)
+        ack_card.set_visible(False)
+        self.body.pack_start(ack_card, False, False, 0)
+        self.ack_card = ack_card
+
         add_card = card(spacing=10)
         add_card.pack_start(label(_("Добавить сайт"), "title-strong"), False, False, 0)
         self.add_row = hbox(8)
@@ -763,6 +798,8 @@ class ExclusionsPage(Page):
         block_card.pack_start(
             label(_("VPN защищает весь трафик, а сайты из списка открываются напрямую. "
                     "Это нужно сервисам, которые не любят иностранные IP (например, ozon.ru). "
+                    "Каждый домен добавляется вместе с поддоменами (*.домен); если список "
+                    "уже был применён, нажмите «Применить» ещё раз. "
                     "Источник — список UnRKN."), "small muted", wrap=True, max_width=78),
             False, False, 0,
         )
@@ -892,6 +929,13 @@ class ExclusionsPage(Page):
             self.dns_card.show_all()
         self.dns_card.set_visible(visible)
 
+    def set_early_ack_hint(self, visible: bool) -> None:
+        visible = bool(visible)
+        self.ack_card.set_no_show_all(not visible)
+        if visible:
+            self.ack_card.show_all()
+        self.ack_card.set_visible(visible)
+
     # -- UnRKN blocklist -----------------------------------------------------
     def set_blocklist(self, data) -> None:
         """Show the cached/downloaded list; ``None`` means not downloaded."""
@@ -909,9 +953,9 @@ class ExclusionsPage(Page):
             self.blocklist_status.set_text(text)
             self.blocklist_status.set_tooltip_text(
                 _("Источник: {source}\n"
-                  "Если у бренда есть домен .ru, остальные зоны отброшены.").format(
-                    source=data.source
-                )
+                  "Если у бренда есть домен .ru, остальные зоны отброшены.\n"
+                  "Каждый домен добавлен и как *.домен — иначе поддомены "
+                  "и CDN пошли бы через VPN.").format(source=data.source)
             )
             self.blocklist_download_btn.set_label(_("Обновить"))
         else:

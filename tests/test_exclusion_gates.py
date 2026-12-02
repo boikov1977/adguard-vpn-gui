@@ -328,6 +328,31 @@ class BusyToastTests(unittest.TestCase):
                 window.exclusions_page.set_busy.assert_not_called()
 
 
+class RemovalPairTests(unittest.TestCase):
+    """The blocklist adds ``domain`` and ``*.domain``; removal takes both."""
+
+    def _remove(self, item: str, items: list[str]):
+        window = _FakeWindow()
+        window.exclusions = list(items)
+        window.hide_banner = mock.Mock()
+        window.remove_exclusion(item, "general")
+        return window
+
+    def test_removing_bare_domain_also_removes_wildcard(self):
+        window = self._remove("a.com", ["a.com", "*.a.com", "b.com"])
+        window.cli.remove_exclusions.assert_called_once_with(
+            ["a.com", "*.a.com"], "general")
+
+    def test_removing_wildcard_also_removes_bare_domain(self):
+        window = self._remove("*.a.com", ["a.com", "*.a.com", "b.com"])
+        window.cli.remove_exclusions.assert_called_once_with(
+            ["*.a.com", "a.com"], "general")
+
+    def test_removing_unpaired_domain_keeps_it_alone(self):
+        window = self._remove("b.com", ["a.com", "*.a.com", "b.com"])
+        window.cli.remove_exclusions.assert_called_once_with(["b.com"], "general")
+
+
 class ExclusionReloadTests(unittest.TestCase):
     def test_logout_resets_the_page_flag(self):
         window = _FakeWindow()

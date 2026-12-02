@@ -2,7 +2,7 @@
 # Russian is the source language; this catalog provides the English UI.
 msgid ""
 msgstr ""
-"Project-Id-Version: AdGuard VPN GUI 1.2.2\n"
+"Project-Id-Version: AdGuard VPN GUI 1.2.4\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-11-22 11:08+1000\n"
 "PO-Revision-Date: 2026-11-22 12:00+1000\n"
@@ -1589,9 +1589,10 @@ msgstr "Sites that don't like VPNs"
 #: agvpn/pages.py:710
 msgid ""
 "VPN защищает весь трафик, а сайты из списка открываются напрямую. Это нужно "
-"сервисам, которые не любят иностранные IP (например, ozon.ru). Источник — "
-"список UnRKN."
-msgstr "The VPN protects all traffic while sites from the list open directly. This is needed for services that don't like foreign IPs (for example, ozon.ru). Source: the UnRKN list."
+"сервисам, которые не любят иностранные IP (например, ozon.ru). Каждый домен "
+"добавляется вместе с поддоменами (*.домен); если список уже был применён, "
+"нажмите «Применить» ещё раз. Источник — список UnRKN."
+msgstr "The VPN protects all traffic while sites from the list open directly. This is needed for services that don't like foreign IPs (for example, ozon.ru). Each domain is added together with its subdomains (*.domain); if the list was already applied, press “Apply” again. Source: the UnRKN list."
 
 #: agvpn/pages.py:715
 msgid "Список не загружен."
@@ -1647,8 +1648,10 @@ msgstr "Domains: {count} · loaded {when}"
 #, python-brace-format
 msgid ""
 "Источник: {source}\n"
-"Если у бренда есть домен .ru, остальные зоны отброшены."
-msgstr "Source: {source}\nIf a brand has a .ru domain, other zones are dropped."
+"Если у бренда есть домен .ru, остальные зоны отброшены.\n"
+"Каждый домен добавлен и как *.домен — иначе поддомены и CDN пошли бы через "
+"VPN."
+msgstr "Source: {source}\nIf a brand has a .ru domain, other zones are dropped.\nEvery domain is also added as *.domain — otherwise subdomains and CDNs would go through the VPN."
 
 #: agvpn/pages.py:833
 msgid ""
@@ -2131,6 +2134,32 @@ msgstr "System DNS change turned off"
 #: agvpn/app.py: apply_setting
 msgid "Сайты из исключений должны открываться: их DNS-запросы идут напрямую."
 msgstr "Sites in exclusions should open now: their DNS queries go directly."
+
+#: agvpn/pages.py: exclusions early ACK hint
+msgid "Исключения могут не работать"
+msgstr "Exclusions may not work"
+
+#: agvpn/pages.py: exclusions early ACK hint
+msgid ""
+"CLI не видит системный DNS: systemd-resolved скрывает его за 127.0.0.53, "
+"поэтому адреса сайтов из списка не определяются. Включите TCP early ACK — "
+"CLI будет распознавать сайт по имени при подключении."
+msgstr ""
+"The CLI cannot see the system DNS: systemd-resolved hides it behind "
+"127.0.0.53, so addresses of the listed sites are not resolved. Enable TCP "
+"early ACK — the CLI will recognize a site by name while connecting."
+
+#: agvpn/pages.py: exclusions early ACK hint
+msgid "Включить TCP early ACK"
+msgstr "Enable TCP early ACK"
+
+#: agvpn/app.py: apply_setting
+msgid "TCP early ACK включён"
+msgstr "TCP early ACK enabled"
+
+#: agvpn/app.py: apply_setting
+msgid "CLI теперь распознаёт сайты из исключений по имени при подключении."
+msgstr "The CLI now recognizes excluded sites by name while connecting."
 
 #: agvpn/pages.py: exclusions DNS hint (selective)
 msgid ""

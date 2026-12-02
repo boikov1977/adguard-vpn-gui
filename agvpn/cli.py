@@ -739,6 +739,7 @@ class AdGuardCLI:
         values["debug_logging"] = util.parse_bool(pick("Debug logging"))
         values["show_notifications"] = util.parse_bool(pick("Show notifications"))
         values["exclusions_preresolve"] = util.parse_bool(pick("Exclusions pre-resolve"))
+        values["exclusions_tcp_early_ack"] = util.parse_bool(pick("Exclusions TCP early ACK"))
         values["update_channel"] = (pick("Update channel") or "release").lower()
         try:
             values["socks_port"] = str(int(pick("SOCKS port") or ""))
@@ -767,6 +768,7 @@ class AdGuardCLI:
             "socks_host": "set-socks-host",
             "socks_username": "set-socks-username",
             "exclusions_preresolve": "set-exclusions-preresolve",
+            "exclusions_tcp_early_ack": "set-exclusions-tcp-early-ack",
         }
         sub = commands.get(key)
         if not sub:

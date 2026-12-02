@@ -30,7 +30,7 @@ from .cli import AdGuardCLI, CliError, License, Location, VpnStatus, needs_recon
 from .i18n import _, ngettext  # noqa: E402
 from .pages import (  # noqa: E402
     AccountPage, DashboardPage, ExclusionsPage, LocationsPage, SettingsPage,
-    exclusion_dns_hint_needed,
+    exclusion_dns_hint_needed, exclusion_early_ack_hint_needed,
 )
 from .state import LocationsCache, StateStore, location_key  # noqa: E402
 from .widgets import (  # noqa: E402
@@ -2410,6 +2410,13 @@ class MainWindow(Gtk.ApplicationWindow):
                       "идут напрямую."),
                     error=False,
                 )
+            elif key == "exclusions_tcp_early_ack" and value:
+                self.toast(
+                    _("TCP early ACK включён"),
+                    _("CLI теперь распознаёт сайты из исключений по имени "
+                      "при подключении."),
+                    error=False,
+                )
 
         def failed(err: Exception) -> None:
             self.clear_busy()
@@ -3032,7 +3039,11 @@ class MainWindow(Gtk.ApplicationWindow):
         self.exclusions_page.set_busy(True)
 
         def job():
-            self.cli.remove_exclusions([domain], mode)
+            targets = [domain]
+            pair = domain[2:] if domain.startswith("*.") else f"*.{domain}"
+            if pair in self.exclusions:
+                targets.append(pair)
+            self.cli.remove_exclusions(targets, mode)
             items = self.cli.exclusions(mode)
             try:
                 status = self.cli.status()
@@ -3118,10 +3129,17 @@ class MainWindow(Gtk.ApplicationWindow):
         self._update_exclusion_dns_hint()
 
     def _update_exclusion_dns_hint(self) -> None:
+        values = self.config.values if self.config else {}
+        stub = util.systemd_resolved_stub()
         self.exclusions_page.set_dns_hint(exclusion_dns_hint_needed(
-            self.config.values.get("system_dns") if self.config else None,
+            values.get("system_dns"),
             self.exclusions,
-            util.systemd_resolved_stub(),
+            stub,
+        ))
+        self.exclusions_page.set_early_ack_hint(exclusion_early_ack_hint_needed(
+            values.get("exclusions_tcp_early_ack"),
+            self.exclusions,
+            stub,
         ))
 
     # ------------------------------------------------------------------
