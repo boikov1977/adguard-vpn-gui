@@ -1492,11 +1492,16 @@ class AccountPage(Page):
               "Удобнее всего сделать это в терминале."),
             "small muted", wrap=True, max_width=78,
         ), False, False, 0)
+        login_actions = hbox(8)
         login_btn = Gtk.Button(label=_("Войти в терминале"))
         login_btn.get_style_context().add_class("primary")
-        login_btn.set_halign(Gtk.Align.START)
         login_btn.connect("clicked", lambda *_: self.win.open_login_terminal())
-        self.login_card.pack_start(login_btn, False, False, 0)
+        login_actions.pack_start(login_btn, False, False, 0)
+        login_refresh_btn = Gtk.Button(label=_("Обновить"))
+        login_refresh_btn.get_style_context().add_class("ghost")
+        login_refresh_btn.connect("clicked", lambda *_: self.win.refresh_license())
+        login_actions.pack_start(login_refresh_btn, False, False, 0)
+        self.login_card.pack_start(login_actions, False, False, 0)
         self.body.pack_start(self.login_card, False, False, 0)
 
         self.body.pack_start(section_label(_("О приложении")), False, False, 0)

@@ -73,6 +73,16 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.5" date="2026-12-05">
+      <description>
+        <p xml:lang="ru">На странице «Аккаунт» в состоянии «Вы не вошли»
+          появилась кнопка «Обновить»: после входа через терминал инструкция
+          предлагала нажать кнопку, которой не было.</p>
+        <p>The account page now shows a refresh button in the signed-out
+          state; the login terminal told the user to press a button that did
+          not exist there.</p>
+      </description>
+    </release>
     <release version="1.2.4" date="2026-12-02">
       <description>
         <p xml:lang="ru">Исправлены исключённые сайты (ozon.ru, wildberries.ru)
