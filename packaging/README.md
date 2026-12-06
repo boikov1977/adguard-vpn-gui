@@ -119,9 +119,10 @@ GitHub Actions собирает пакет на каждом push и pull reques
 `packaging/build-deb.sh`, `dpkg-deb -I`, `dpkg-deb -c`, а также
 `desktop-file-validate` и `appstreamcli validate --no-net` (если инструменты
 доступны; в workflow они устанавливаются через apt). Пакет в CI не
-устанавливается и никуда не публикуется. Версия берётся из `APP_VERSION`,
-поэтому после её поднятия до 1.2.6 CI автоматически соберёт
-`adguard-vpn-gui_1.2.6_all.deb`.
+устанавливается: каждый прогон сохраняет `.deb` как artifact, а push тега
+`v*` создаёт или обновляет GitHub Release и прикрепляет к нему пакет.
+Версия берётся из `APP_VERSION`, поэтому после её поднятия до 1.2.6 CI
+соберёт `adguard-vpn-gui_1.2.6_all.deb`.
 
 ## Права файлов
 

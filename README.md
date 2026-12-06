@@ -251,8 +251,9 @@ desktop-file-validate packaging/adguard-vpn-gui.desktop
 appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 ```
 
-Пакет в CI только собирается и проверяется — не устанавливается и не
-публикуется. Версия берётся из `APP_VERSION`, поэтому CI собирает
+Пакет в CI не устанавливается: каждый прогон сохраняет `.deb` как artifact,
+а push тега `v*` создаёт или обновляет GitHub Release и прикрепляет к нему
+пакет. Версия берётся из `APP_VERSION`, поэтому CI собирает
 `adguard-vpn-gui_1.2.6_all.deb`.
 
 Репозиторий и скриншоты в AppStream-метаданных публичные: ссылки
