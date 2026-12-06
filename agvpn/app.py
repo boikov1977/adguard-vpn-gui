@@ -25,7 +25,7 @@ try:
 except Exception:
     NOTIFY_OK = False
 
-from . import blocklist, cli, locations, pings, tunnel, util  # noqa: E402
+from . import blocklist, cli, locations, pings, tunnel, util, watchdog  # noqa: E402
 from .cli import AdGuardCLI, CliError, License, Location, VpnStatus, needs_reconnect  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 from .pages import (  # noqa: E402
@@ -63,6 +63,11 @@ STATUS_POLL_VISIBLE_MS = 30_000
 STATUS_POLL_HIDDEN_MS = 120_000
 STATUS_EVENT_DEBOUNCE_MS = 400
 STATUS_WATCHED_FILES = frozenset({"vpn.pid", "vpn.socket"})
+
+# The tunnel watchdog reads only appended bytes from tunnel.log; five seconds
+# keeps the reaction to a stuck recovery loop well below the status poll
+# interval, including while the window is hidden in the tray.
+WATCHDOG_POLL_SECONDS = 5
 
 # Startup autoconnect waits for the initial data (status, license, locations).
 # The slowest parallel prerequisite is ``list-locations`` (60 s timeout), so the
@@ -364,6 +369,11 @@ class MainWindow(Gtk.ApplicationWindow):
         self.loc_cache = app.locations_cache
         self.endpoint_cache = tunnel.EndpointCache()
         self.endpoint_history = pings.EndpointHistory()
+        self.health_monitor = tunnel.HealthMonitor()
+        self.watchdog = watchdog.ReconnectWatchdog()
+        # Set after the saved location was rejected: the next attempt must
+        # fall back to the status/location list instead of retrying it.
+        self._watchdog_retry_fallback = False
         self._start_hidden = start_hidden
         self._hidden_to_tray = False
         self._shown_once = False
@@ -413,6 +423,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._status_monitor = None
         self._status_event_timer = None
         self._session_timer = None
+        self._watchdog_timer = None
         self._geom_timer = None
         self._nav_guard = False
         self._banner_details: str | None = None
@@ -812,6 +823,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._start_status_monitor()
         self._schedule_status_poll()
         self._session_timer = GLib.timeout_add_seconds(1, self._session_tick)
+        self._watchdog_timer = GLib.timeout_add_seconds(
+            WATCHDOG_POLL_SECONDS, self._watchdog_tick
+        )
 
     # ------------------------------------------------------------------
     # Status polling and file monitor
@@ -1153,7 +1167,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if self._blocklist_cancel is not None:
             self._blocklist_cancel.set()
         for timer_name in ("_poll_timer", "_session_timer", "_geom_timer",
-                           "_status_event_timer"):
+                           "_status_event_timer", "_watchdog_timer"):
             timer = getattr(self, timer_name, None)
             if timer:
                 try:
@@ -1463,6 +1477,71 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         self.refresh_status()
 
+    # ------------------------------------------------------------------
+    # Tunnel watchdog
+    # ------------------------------------------------------------------
+    def _watchdog_tick(self) -> bool:
+        """Follow tunnel.log and reconnect after a stuck failure."""
+        if not self._alive or self._shutting_down:
+            return False
+        now = time.monotonic()
+        event = self.health_monitor.poll()
+        if event == "failure":
+            self.watchdog.note_health_failure(now)
+            log.warning("Tunnel watchdog: health check is failing")
+        elif event == "recovered":
+            self.watchdog.note_health_recovered(now)
+            log.info("Tunnel watchdog: tunnel reports connected")
+        if self.watchdog.should_attempt(now, self.busy_or_excl):
+            self._watchdog_reconnect(now)
+        return True
+
+    def _watchdog_reconnect(self, now: float) -> None:
+        """Start one automatic reconnect to the last location."""
+        if not self._alive or self._shutting_down:
+            return
+        if self.busy_or_excl or not self.cli.available:
+            return
+        # Prefer the last successfully used location: it has a clean city
+        # query, unlike a free-form status string for an unknown server.
+        target = None
+        last = None if self._watchdog_retry_fallback else self.store.last_location
+        if last:
+            try:
+                target = Location.from_dict(last)
+            except Exception:
+                target = None
+        if target is None or not target.query:
+            if self._watchdog_retry_fallback and self.locations:
+                # The saved server was rejected: take a different known one.
+                rejected = (self.store.last_location or {}).get("city") or ""
+                candidates = [
+                    loc for loc in self.locations
+                    if not rejected or loc.city.casefold() != rejected.casefold()
+                ]
+                if not candidates:
+                    log.warning("Tunnel watchdog: no alternative location")
+                    self.watchdog.disarm()
+                    return
+                target = candidates[0]
+            else:
+                target = self.current_location()
+        if target is None and self.locations:
+            target = self.locations[0]
+        if target is None:
+            log.warning("Tunnel watchdog: no location to reconnect to")
+            self.watchdog.attempt_failed(now)
+            return
+        self.watchdog.attempt_started(now)
+        name = self._location_name(target)
+        log.warning("Tunnel watchdog: reconnecting to %s (attempt %d)",
+                    name, self.watchdog.attempts)
+        message = _("Переподключаемся к {name}…").format(name=name)
+        if self.watchdog.attempts <= 1:
+            self.toast(_("VPN пропал"), message, error=True)
+            self._notify_hidden_error(_("VPN пропал"), message)
+        self._start_connect(target.query, target.title, target, auto=True)
+
     def apply_status(self, status: VpnStatus) -> None:
         # A direct apply is newer than any refresh still in flight.
         self._status_seq += 1
@@ -1474,6 +1553,16 @@ class MainWindow(Gtk.ApplicationWindow):
         self.status_loaded = True
         old_state = previous.state
         new_state = status.state
+        if new_state in ("connected", "active"):
+            if first_status or old_state not in ("connected", "active"):
+                # A real connection: old log failures belong to the tunnel
+                # that just went away, not to this one.
+                self.health_monitor.reset()
+                self.watchdog.connected()
+        elif new_state == "disconnected":
+            self.watchdog.disconnected(time.monotonic())
+        else:
+            self.watchdog.other()
         if old_state != new_state or (previous.location or "") != (status.location or ""):
             # The CLI writes a fresh "Using endpoint" line on every connect;
             # force the next UI refresh to pick it up.  A location switch can
@@ -1696,7 +1785,7 @@ class MainWindow(Gtk.ApplicationWindow):
         return self._op_id
 
     def _start_connect(self, query: str | None, name: str, loc: Location | None,
-                       fastest: bool = False) -> None:
+                       fastest: bool = False, auto: bool = False) -> None:
         if self.busy_or_excl:
             return
         switching = self.status.connected
@@ -1743,17 +1832,21 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.run_async(
             job,
-            lambda payload: self._connect_done(payload, op_id),
-            lambda err: self._connect_error(err, op_id),
+            lambda payload: self._connect_done(payload, op_id, auto),
+            lambda err: self._connect_error(err, op_id, auto),
         )
 
-    def _connect_done(self, payload, op_id: int | None = None) -> None:
+    def _connect_done(self, payload, op_id: int | None = None,
+                      auto: bool = False) -> None:
         if op_id is not None and op_id != self._op_id:
             return
         self._op_cancel = None
         result, final, switch_output = payload
+        was_connected = self.status.connected
         self.clear_busy(keep_pending=True)
         self.endpoint_cache.invalidate()
+        # This may call ``watchdog.connected`` on a status transition, which
+        # clears the spacing; ``attempt_succeeded`` below must run after it.
         self.apply_status(final)
         self.clear_busy()
         previous = self._previous_location
@@ -1763,16 +1856,56 @@ class MainWindow(Gtk.ApplicationWindow):
         self._switching = False
         self._previous_location = None
         if final.connected:
+            # The connect operation is the strongest proof of a fresh tunnel:
+            # ignore any failure lines from the previous session.
+            self.health_monitor.reset()
+            self._watchdog_retry_fallback = False
+            if auto:
+                # Keep the backoff: a tunnel that flaps every few seconds
+                # must not reset the delay on every "successful" reconnect.
+                self.watchdog.attempt_succeeded(time.monotonic())
+            else:
+                # A manual connection is a fresh start.
+                self.watchdog.reset()
             if target is not None:
                 self.store.set_last_location(target.iso, target.country, target.city, target.ping)
                 self._remember_recent_location(target)
             self.hide_banner()
             where = self.current_location()
             title = where.title if where else (final.location or "VPN")
-            self.toast(_("Подключено"), f"{where.flag if where else '🌐'} {title}", error=False)
-            if was_switching:
+            if auto:
+                self.toast(_("VPN восстановлен"),
+                           f"{where.flag if where else '🌐'} {title}", error=False)
+            else:
+                self.toast(_("Подключено"),
+                           f"{where.flag if where else '🌐'} {title}", error=False)
+            if auto and was_connected:
+                self.store.add_activity("connect", "VPN восстановлен", title)
+                self._notify_state("connected", title)
+            elif was_switching:
                 self.store.add_activity("connect", "Локация изменена", title)
             self._rollback_attempted = False
+        elif auto:
+            self.watchdog.attempt_failed(time.monotonic())
+            log.warning("Tunnel watchdog: reconnect failed (%s)",
+                        result.text or final.state)
+            if final.state in ("connecting", "unknown"):
+                self.toast(
+                    _("Восстановление продолжается"),
+                    _("Повторим попытку автоматически, если туннель не поднимется."),
+                    error=False,
+                )
+            elif self.watchdog.attempts <= 1:
+                self.toast(
+                    _("Не удалось восстановить VPN"),
+                    _("Повторим попытку автоматически."),
+                    error=True,
+                )
+                if not was_connected:
+                    self._notify_hidden_error(
+                        _("Не удалось восстановить VPN"),
+                        _("Повторим попытку автоматически."),
+                    )
         elif final.state in ("connecting", "unknown"):
             self.toast(
                 _("Подключение продолжается"),
@@ -1798,7 +1931,8 @@ class MainWindow(Gtk.ApplicationWindow):
             self._notify_hidden_error(_("Не удалось подключиться"), hint)
         self.refresh_status()
 
-    def _connect_error(self, err: Exception, op_id: int | None = None) -> None:
+    def _connect_error(self, err: Exception, op_id: int | None = None,
+                       auto: bool = False) -> None:
         if op_id is not None and op_id != self._op_id:
             return
         self._op_cancel = None
@@ -1808,6 +1942,37 @@ class MainWindow(Gtk.ApplicationWindow):
         self._pending_target = None
         self._switching = False
         self._previous_location = None
+        if auto:
+            kind = err.kind if isinstance(err, CliError) else ""
+            if kind == "location" and not self._watchdog_retry_fallback:
+                # The saved server may have been removed.  Try the status or
+                # the location list once before giving up on recovery.
+                self._watchdog_retry_fallback = True
+                log.warning("Tunnel watchdog: saved location is gone, retrying")
+                self.watchdog.attempt_failed(time.monotonic())
+                self.refresh_status()
+                return
+            if kind in ("auth_cancelled", "auth_failed", "auth_unavailable",
+                        "not_logged_in", "missing", "location", "cancelled"):
+                self.watchdog.disarm()
+                log.warning("Tunnel watchdog stopped: %s", err)
+                if kind == "missing":
+                    self.refresh_status()
+                    self._cli_missing()
+                    return
+                message = _("Подключитесь вручную, если VPN не восстановился.")
+                self.toast(_("Автовосстановление остановлено"), message, error=True)
+                self._notify_hidden_error(_("Автовосстановление остановлено"), message)
+                self.refresh_status()
+                return
+            self.watchdog.attempt_failed(time.monotonic())
+            log.warning("Tunnel watchdog: reconnect error: %s", err)
+            if self.watchdog.attempts <= 1:
+                title, hint = cli.describe_error(err)
+                self.toast(title, hint, error=True)
+                self._notify_hidden_error(title, hint)
+            self.refresh_status()
+            return
         if isinstance(err, CliError) and err.kind == "missing":
             self.refresh_status()
             self._cli_missing()
@@ -2025,6 +2190,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._switching = False
         self._previous_location = None
         self.clear_busy()
+        # A cancel must not disable protection for a tunnel that is still up;
+        # a fresh status decides.  A tunnel that is down stays untouched.
+        self._rearm_watchdog_if_connected()
         self.toast(_("Операция отменена"), _("Проверяем состояние VPN…"), error=False)
         if was_switching and previous is not None:
             self._check_after_cancel(previous)
@@ -2054,6 +2222,11 @@ class MainWindow(Gtk.ApplicationWindow):
         if not self.cli.available:
             self._cli_missing()
             return
+        # A manual disconnect is an explicit stop.  The watchdog is armed
+        # again only if a fresh status shows the tunnel still up (handled in
+        # the error path); a successful disconnect stays disarmed.
+        self.watchdog.disarm()
+        self._watchdog_retry_fallback = False
         # A manual disconnect must win over a still-pending startup autoconnect.
         self._auto_connect_done = True
         self._pending_target = None
@@ -2093,6 +2266,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self.hide_banner()
             self.toast(_("VPN отключён"), _("Трафик снова идёт напрямую."), error=False)
         else:
+            if final.connected:
+                # The disconnect did not happen: the tunnel is still up, so
+                # keep protecting it.
+                self.watchdog.connected()
             self.show_error(
                 _("Не удалось отключиться"),
                 _("Служба всё ещё активна. Попробуйте ещё раз или проверьте журнал."),
@@ -2106,6 +2283,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._op_cancel = None
         self.clear_busy()
         self.refresh_status()
+        self._rearm_watchdog_if_connected()
         if isinstance(err, CliError) and err.kind == "auth_cancelled":
             self.toast(_("Отключение отменено"), _("VPN продолжает работать."), error=False)
             return
@@ -2118,6 +2296,32 @@ class MainWindow(Gtk.ApplicationWindow):
             title = _("Не удалось отключиться")
         self.show_error(title, hint, details)
         self._notify_hidden_error(title, hint)
+
+    def _rearm_watchdog_if_connected(self, retry: bool = True) -> None:
+        """Re-arm only if a fresh status confirms the tunnel is still up.
+
+        ``self.status`` may be stale while an operation was in flight, so a
+        disconnect that actually succeeded must not be undone by the watchdog.
+        """
+        def job():
+            try:
+                return self.cli.status()
+            except Exception:
+                return None
+
+        def done(status: VpnStatus | None) -> None:
+            if self._shutting_down or self.busy:
+                return
+            if status is None:
+                # The CLI may be busy right after a failed command; one
+                # retry is enough and avoids silently losing protection.
+                if retry:
+                    self._rearm_watchdog_if_connected(retry=False)
+                return
+            if status.connected:
+                self.watchdog.connected()
+
+        self.run_async(job, done)
 
     def _progress(self, text: str, pending: str | None = None) -> bool:
         if not self.busy:

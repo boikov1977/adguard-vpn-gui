@@ -73,6 +73,17 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.6" date="2026-12-06">
+      <description>
+        <p xml:lang="ru">Автовосстановление зависшего туннеля: если CLI
+          застрял в recovery (health check), GUI переподключается к последней
+          успешной локации с нарастающей паузой. Ручное отключение в GUI
+          останавливает автопереподключение.</p>
+        <p>Auto-recovery for a stuck tunnel: when the CLI is wedged in its
+          recovery loop, the GUI reconnects to the last good location with a
+          growing backoff. A manual disconnect in the GUI stops it.</p>
+      </description>
+    </release>
     <release version="1.2.5" date="2026-12-05">
       <description>
         <p xml:lang="ru">На странице «Аккаунт» в состоянии «Вы не вошли»

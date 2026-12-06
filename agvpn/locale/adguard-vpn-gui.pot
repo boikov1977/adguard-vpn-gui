@@ -2140,3 +2140,39 @@ msgid ""
 "Отключите «Менять системный DNS» — их DNS-запросы пойдут напрямую, как и их "
 "трафик."
 msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "VPN пропал"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Переподключаемся к {name}…"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "VPN восстановлен"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Не удалось восстановить VPN"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Повторим попытку автоматически."
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Восстановление продолжается"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Повторим попытку автоматически, если туннель не поднимется."
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Автовосстановление остановлено"
+msgstr ""
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Подключитесь вручную, если VPN не восстановился."
+msgstr ""

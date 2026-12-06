@@ -50,6 +50,8 @@ class _Window:
         self.status_loaded = False
         self._status_seq = 0
         self.endpoint_cache = cache
+        self.health_monitor = mock.Mock()
+        self.watchdog = mock.Mock()
         self.endpoint_history = history
         self.store = types.SimpleNamespace(
             connected_since=None,

@@ -35,6 +35,10 @@ Python 3 + GTK3, тёмная тема, трей, графический зап�
   от 1366×768 до широких мониторов; карточки перестраиваются в 1, 2 или 4 колонки.
 - **Экономичный мониторинг:** статус опрашивается раз в 30 с при открытом окне
   и раз в 120 с в трее; изменения `vpn.pid`/`vpn.socket` подхватываются сразу.
+- **Автовосстановление:** если туннель завис в recovery (health check), GUI
+  переподключается к последней локации с паузой и backoff; ручное отключение
+  в GUI отменяет автопереподключение до следующего успешного подключения.
+  Отключение из CLI GUI воспринимает как обрыв и тоже восстанавливает VPN.
 - **Русский и английский интерфейс** через gettext; английский каталог в
   `agvpn/locale/`.
 - Автозапуск GUI при входе в систему и опциональное подключение VPN при старте.
@@ -67,11 +71,11 @@ sudo apt install python3 python3-gi python3-cairo python3-gi-cairo \
 
 ### Вариант 1 — готовый .deb (рекомендуется)
 
-Скачайте `adguard-vpn-gui_1.2.5_all.deb` со страницы
+Скачайте `adguard-vpn-gui_1.2.6_all.deb` со страницы
 [Releases](https://github.com/boikov1977/adguard-vpn-gui/releases) и установите:
 
 ```bash
-sudo apt install ./adguard-vpn-gui_1.2.5_all.deb
+sudo apt install ./adguard-vpn-gui_1.2.6_all.deb
 ```
 
 Пакет ставит приложение в `/usr/lib/adguard-vpn-gui`, лаунчер в
@@ -218,7 +222,7 @@ packaging/build-deb.sh
 иконки и метаданные AppStream. Установка:
 
 ```bash
-sudo apt install ./dist/adguard-vpn-gui_1.2.5_all.deb
+sudo apt install ./dist/adguard-vpn-gui_1.2.6_all.deb
 ```
 
 Пакет зависит от `python3-cairo`, `python3-gi-cairo` и `hicolor-icon-theme`
@@ -249,7 +253,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 
 Пакет в CI только собирается и проверяется — не устанавливается и не
 публикуется. Версия берётся из `APP_VERSION`, поэтому CI собирает
-`adguard-vpn-gui_1.2.5_all.deb`.
+`adguard-vpn-gui_1.2.6_all.deb`.
 
 Репозиторий и скриншоты в AppStream-метаданных публичные: ссылки
 `raw.githubusercontent.com/boikov1977/adguard-vpn-gui/main/...` работают.
@@ -260,7 +264,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 python3 -m unittest discover -s tests -v
 ```
 
-233 headless-теста: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
+438 headless-тестов: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
 исключения, матчинг локаций, избранное, геометрия окна, i18n, polling,
 установщик и упаковка. Для запуска не нужен дисплей.
 

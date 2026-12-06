@@ -367,3 +367,139 @@ class EndpointCache:
                 self._anchor = (self._anchor + complete)[-ANCHOR_BYTES:]
             self._mtime_ns = mtime_ns
             return self._value
+
+
+# The CLI core logs these while the tunnel is losing or recovering its
+# upstream.  A recovery within the watchdog grace period is deliberately not
+# reported by ``HealthMonitor.poll``.
+HEALTH_FAILURE_MARKERS = (
+    "Failed to ping location",
+    "Health check error:",
+    "VPN_SS_WAITING_RECOVERY",
+    "VPN_SS_DISCONNECTED",
+)
+HEALTH_RECOVERY_MARKER = "VPN_SS_CONNECTED"
+
+
+class HealthMonitor:
+    """Incremental health reader for ``tunnel.log``.
+
+    The GUI's status may keep saying "connected" while the CLI is already
+    stuck in its recovery loop.  This reader follows the log instead and
+    reports transitions only:
+
+    * ``"failure"`` — the tunnel became unhealthy;
+    * ``"recovered"`` — a later ``VPN_SS_CONNECTED`` cleared it;
+    * ``None`` — no change (or a transient failure that recovered between
+      two polls).
+
+    The first poll of an existing log starts at EOF, so failures from before
+    the GUI started cannot trigger a reconnect.  A log created after the GUI
+    started is read from its beginning, because it is a fresh tunnel.
+    """
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self._path = Path(path) if path is not None else None
+        self._lock = threading.Lock()
+        self._inode: tuple[int, int] | None = None
+        self._offset: int | None = None
+        self._partial = b""
+        self._unhealthy = False
+        self._seen = False
+
+    @property
+    def path(self) -> Path:
+        return self._path if self._path is not None else default_log_path()
+
+    @property
+    def unhealthy(self) -> bool:
+        with self._lock:
+            return self._unhealthy
+
+    def reset(self) -> None:
+        """Treat everything up to the current end as history.
+
+        Called when the status reports a real connection: failures from the
+        previous tunnel must not be attributed to the new one.  If the log is
+        missing, the next created file is read from its beginning.
+        """
+        target = self.path
+        with self._lock:
+            self._seen = True
+            self._partial = b""
+            self._inode = None
+            self._unhealthy = False
+            try:
+                stat = target.stat()
+            except (OSError, ValueError):
+                self._offset = None
+                return
+            self._inode = (stat.st_dev, stat.st_ino)
+            self._offset = stat.st_size
+
+    def poll(self) -> str | None:
+        target = self.path
+        try:
+            stat = target.stat()
+        except (OSError, ValueError):
+            with self._lock:
+                # Remember that the monitor was already running: when the CLI
+                # creates the log, read it from the beginning.
+                self._seen = True
+                self._inode = None
+                self._offset = None
+                self._partial = b""
+            return None
+
+        with self._lock:
+            inode = (stat.st_dev, stat.st_ino)
+            size = stat.st_size
+            if self._offset is None:
+                if not self._seen:
+                    # Existing history: the GUI did not see it happen.
+                    self._seen = True
+                    self._inode = inode
+                    self._offset = size
+                    self._partial = b""
+                    return None
+                # The file vanished while watched and has been recreated:
+                # read the fresh tunnel from the start.
+                self._offset = 0
+                self._partial = b""
+            elif inode != self._inode or size < self._offset:
+                # Rotation/truncation: a fresh log starts at offset 0.
+                # shortcut: a copy-truncate file that already grew past the
+                # old offset is treated as fresh; the CLI appends tunnel.log
+                # and does not rotate it today.
+                self._offset = 0
+                self._partial = b""
+
+            if size <= self._offset:
+                self._inode = inode
+                return None
+
+            try:
+                with open(target, "rb") as handle:
+                    handle.seek(self._offset)
+                    data = handle.read(size - self._offset)
+            except (OSError, ValueError):
+                return None
+            if not data:
+                return None
+
+            self._inode = inode
+            self._offset += len(data)
+            previous = self._unhealthy
+            data = self._partial + data
+            lines = data.split(b"\n")
+            self._partial = lines.pop()
+            for raw in lines:
+                line = _decode(raw)
+                if HEALTH_RECOVERY_MARKER in line:
+                    self._unhealthy = False
+                elif any(marker in line for marker in HEALTH_FAILURE_MARKERS):
+                    self._unhealthy = True
+
+            if self._unhealthy == previous:
+                return None
+            return "failure" if self._unhealthy else "recovered"

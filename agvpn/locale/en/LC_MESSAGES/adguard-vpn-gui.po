@@ -2171,3 +2171,39 @@ msgstr ""
 "The CLI cannot determine the system DNS: systemd-resolved hides it behind "
 "127.0.0.53. That is why sites outside the exclusion list do not open. Turn off "
 "«Change system DNS» — their DNS queries will go directly, just like their traffic."
+
+#: agvpn/app.py: tunnel watchdog
+msgid "VPN пропал"
+msgstr "VPN lost"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Переподключаемся к {name}…"
+msgstr "Reconnecting to {name}…"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "VPN восстановлен"
+msgstr "VPN restored"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Не удалось восстановить VPN"
+msgstr "Could not restore the VPN"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Повторим попытку автоматически."
+msgstr "Will retry automatically."
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Восстановление продолжается"
+msgstr "Recovery is still in progress"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Повторим попытку автоматически, если туннель не поднимется."
+msgstr "Will retry automatically if the tunnel does not come up."
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Автовосстановление остановлено"
+msgstr "Auto-recovery stopped"
+
+#: agvpn/app.py: tunnel watchdog
+msgid "Подключитесь вручную, если VPN не восстановился."
+msgstr "Connect manually if the VPN has not recovered."

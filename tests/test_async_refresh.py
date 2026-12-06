@@ -78,6 +78,8 @@ class _FakeWindow:
         self.cli.set_setting = mock.Mock()
         self.cli.logout = mock.Mock()
         self.endpoint_cache = mock.Mock()
+        self.health_monitor = mock.Mock()
+        self.watchdog = mock.Mock()
         self._schedule_status_poll = mock.Mock()
         self._schedule_pending_status_event = mock.Mock()
         self._refresh_ui = mock.Mock()
