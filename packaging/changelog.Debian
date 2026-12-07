@@ -1,3 +1,27 @@
+adguard-vpn-gui (1.2.7) unstable; urgency=medium
+
+  * Статус больше не показывает «Защищено», если опрос CLI упал: интерфейс
+    помечает статус как устаревший, а `status unavailable` и отрицания
+    («not connected to VPN») больше не превращаются в подключение.
+  * Ошибки ввода пароля, отсутствия входа и недоступной локации сохраняют
+    свой тип в настройках и операциях с исключениями; в «Подробностях»
+    показывается настоящий traceback вместо «NoneType: None».
+  * После неудачного изменения списка исключений список перечитывается.
+    Отмена применения UnRKN до начала изменений возвращает прежний режим,
+    а частичное применение сообщает число добавленных сайтов.
+  * Отмена connect/disconnect не открывает новую операцию, пока старый
+    процесс CLI не завершился.
+  * Убраны дублирующие обновления dashboard; новые строки переведены.
+  * The UI no longer claims "protected" after a failed status poll; an
+    unavailable status and negative "not connected" lines are not treated
+    as a connection. Auth/location error kinds are preserved, details show
+    the real traceback, failed exclusion mutations re-read the list, an
+    early UnRKN cancel restores the mode, cancelled connect/disconnect
+    keeps the operation gate closed until the CLI process is gone, and the
+    new strings are translated.
+
+ -- boikov1977 <boikov1977@users.noreply.github.com>  Mon, 07 Dec 2026 22:38:48 +1000
+
 adguard-vpn-gui (1.2.6) unstable; urgency=medium
 
   * Автовосстановление зависшего туннеля: если CLI застрял в recovery

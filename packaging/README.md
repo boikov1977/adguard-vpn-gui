@@ -45,9 +45,9 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 ## Установка и удаление
 
 ```bash
-sudo apt install ./dist/adguard-vpn-gui_1.2.6_all.deb
+sudo apt install ./dist/adguard-vpn-gui_1.2.7_all.deb
 # или
-sudo dpkg -i dist/adguard-vpn-gui_1.2.6_all.deb
+sudo dpkg -i dist/adguard-vpn-gui_1.2.7_all.deb
 
 sudo apt remove adguard-vpn-gui
 sudo apt purge adguard-vpn-gui
@@ -121,8 +121,8 @@ GitHub Actions собирает пакет на каждом push и pull reques
 доступны; в workflow они устанавливаются через apt). Пакет в CI не
 устанавливается: каждый прогон сохраняет `.deb` как artifact, а push тега
 `v*` создаёт или обновляет GitHub Release и прикрепляет к нему пакет.
-Версия берётся из `APP_VERSION`, поэтому после её поднятия до 1.2.6 CI
-соберёт `adguard-vpn-gui_1.2.6_all.deb`.
+Версия берётся из `APP_VERSION`, поэтому после её поднятия до 1.2.7 CI
+соберёт `adguard-vpn-gui_1.2.7_all.deb`.
 
 ## Права файлов
 

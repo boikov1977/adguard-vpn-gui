@@ -73,6 +73,20 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.7" date="2026-12-07">
+      <description>
+        <p xml:lang="ru">Статус VPN больше не показывается как «Защищено»
+          после ошибки опроса CLI; недоступный статус и отрицания не
+          считаются подключением. Ошибки входа, пароля и локации сохраняют
+          тип, в подробностях показывается настоящий traceback, а отмена
+          операции не открывает новую, пока процесс CLI не завершился.</p>
+        <p>The VPN status no longer claims "protected" after a failed CLI
+          poll; unavailable/negative status lines are not treated as a
+          connection. Auth/location errors keep their kind, details show the
+          real traceback, and cancelling an operation does not allow a new
+          one until the CLI process is gone.</p>
+      </description>
+    </release>
     <release version="1.2.6" date="2026-12-06">
       <description>
         <p xml:lang="ru">Автовосстановление зависшего туннеля: если CLI
