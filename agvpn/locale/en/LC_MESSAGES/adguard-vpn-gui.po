@@ -2207,3 +2207,48 @@ msgstr "Auto-recovery stopped"
 #: agvpn/app.py: tunnel watchdog
 msgid "Подключитесь вручную, если VPN не восстановился."
 msgstr "Connect manually if the VPN has not recovered."
+
+#: agvpn/app.py
+msgid "Статус устарел"
+msgstr "Status stale"
+
+#: agvpn/app.py
+msgid "Не удалось получить состояние VPN. Проверьте подключение."
+msgstr "Could not get the VPN state. Check the connection."
+
+#: agvpn/app.py
+msgid "Проверить статус"
+msgstr "Check status"
+
+#: agvpn/app.py
+msgid "Проверяем статус VPN…"
+msgstr "Checking VPN status…"
+
+#: agvpn/app.py
+msgid "Дождитесь ответа CLI."
+msgstr "Wait for the CLI to respond."
+
+#: agvpn/app.py
+msgid "Выберите локацию после ответа CLI."
+msgstr "Choose a location after the CLI responds."
+
+#: agvpn/app.py
+msgid "Отменяем…"
+msgstr "Cancelling…"
+
+#: agvpn/app.py
+msgid "Останавливаем операцию"
+msgstr "Stopping the operation"
+
+#: agvpn/app.py
+msgid "Список исключений перечитан. Проверьте его перед повторной попыткой."
+msgstr "The exclusion list was re-read. Check it before trying again."
+
+#: agvpn/app.py
+#, python-brace-format
+msgid "Успело добавиться: {added}."
+msgstr "Added before the failure: {added}."
+
+#: agvpn/pages.py
+msgid "Статус VPN неизвестен: реальный ping не измерялся."
+msgstr "VPN status is unknown: no real ping was measured."

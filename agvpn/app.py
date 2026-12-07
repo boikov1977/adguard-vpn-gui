@@ -34,8 +34,8 @@ from .pages import (  # noqa: E402
 )
 from .state import LocationsCache, StateStore, location_key  # noqa: E402
 from .widgets import (  # noqa: E402
-    Aurora, BusyPill, PowerButton, Toaster, card, hbox, icon, label, page_header,
-    pill, spacer, vbox,
+    Aurora, BusyPill, PowerButton, Toaster, card, effective_status_state, hbox,
+    icon, label, page_header, pill, spacer, vbox,
 )
 
 log = util.get_logger("app")
@@ -384,6 +384,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.status = VpnStatus(state="unknown")
         self.status_loaded = False
+        self.status_stale = False
         self.license = License()
         self.license_loaded = False
         self.license_error = False
@@ -402,6 +403,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.busy = False
         self.busy_kind: str | None = None
         self.pending_state: str | None = None
+        self._cancel_pending = False
+        self._after_cancel: tuple[str, Location | None] | None = None
 
         self._status_inflight = False
         self._status_failures = 0
@@ -1432,6 +1435,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not stale:
             self._status_failures = 0
             self._next_poll = 0.0
+            self.status_stale = False
             self.apply_status(status)
             self._schedule_status_poll()
             self._schedule_pending_status_event()
@@ -1443,6 +1447,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._status_inflight = False
         if not stale:
             self._status_failures += 1
+            # The last successful answer may already be obsolete.  Keep it
+            # for diagnostics, but never keep presenting it as "protected".
+            self.status_stale = True
             delay = min(30, 3.5 * (2 ** min(self._status_failures, 3)))
             self._next_poll = time.time() + delay
             log.warning("Status poll failed (%s): %s", self._status_failures, err)
@@ -1551,6 +1558,7 @@ class MainWindow(Gtk.ApplicationWindow):
         first_status = not self.status_loaded
         self.status = status
         self.status_loaded = True
+        self.status_stale = False
         old_state = previous.state
         new_state = status.state
         if new_state in ("connected", "active"):
@@ -1645,7 +1653,7 @@ class MainWindow(Gtk.ApplicationWindow):
         return True
 
     def session_text(self) -> str:
-        if not self.status.connected:
+        if not self.status.connected or self.status_stale:
             return "—"
         since = self.store.connected_since
         if not since:
@@ -1736,11 +1744,19 @@ class MainWindow(Gtk.ApplicationWindow):
     @property
     def busy_or_excl(self) -> bool:
         """True while an operation owns the CLI: connect/disconnect or exclusions."""
-        return self.busy or self._excl_op
+        return self.busy or self._excl_op or getattr(self, "_cancel_pending", False)
 
     def toggle_connection(self) -> None:
         if self.busy_or_excl:
             self.toast(_("Подождите"), _("Сейчас выполняется другая операция."), error=True)
+            return
+        if not self.status_loaded or self.status_stale:
+            self.refresh_status()
+            self.toast(
+                _("Проверяем статус VPN…"),
+                _("Дождитесь ответа CLI."),
+                error=False,
+            )
             return
         if self.status.connected:
             self.disconnect()
@@ -1771,6 +1787,14 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         if not self.cli.available:
             self._cli_missing()
+            return
+        if not self.status_loaded or self.status_stale:
+            self.refresh_status()
+            self.toast(
+                _("Проверяем статус VPN…"),
+                _("Выберите локацию после ответа CLI."),
+                error=False,
+            )
             return
         if self.status.connected:
             current = self.current_location()
@@ -1839,10 +1863,12 @@ class MainWindow(Gtk.ApplicationWindow):
     def _connect_done(self, payload, op_id: int | None = None,
                       auto: bool = False) -> None:
         if op_id is not None and op_id != self._op_id:
+            self._finish_cancel()
             return
         self._op_cancel = None
         result, final, switch_output = payload
-        was_connected = self.status.connected
+        was_connected = (self.status.connected
+                         and not getattr(self, "status_stale", False))
         self.clear_busy(keep_pending=True)
         self.endpoint_cache.invalidate()
         # This may call ``watchdog.connected`` on a status transition, which
@@ -1934,6 +1960,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _connect_error(self, err: Exception, op_id: int | None = None,
                        auto: bool = False) -> None:
         if op_id is not None and op_id != self._op_id:
+            self._finish_cancel()
             return
         self._op_cancel = None
         self.clear_busy()
@@ -2018,7 +2045,7 @@ class MainWindow(Gtk.ApplicationWindow):
             )
             return
         title, hint = cli.describe_error(err)
-        details = err.details if isinstance(err, CliError) else traceback.format_exc()
+        details = self._error_details(err)
         if isinstance(err, CliError) and err.hint:
             hint = hint + " " + err.hint
         if isinstance(err, CliError) and err.kind == "unknown":
@@ -2171,7 +2198,7 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         log.warning("Rollback to %s failed: %s", name, err)
         hint = cli.describe_error(err)[1]
-        details = err.details if isinstance(err, CliError) else traceback.format_exc()
+        details = self._error_details(err)
         message = _("VPN остаётся отключён. Нажмите «Подключиться», чтобы повторить. ") + hint
         title = _("Не удалось вернуться на {name}").format(name=name)
         self.show_error(title, message, details)
@@ -2183,19 +2210,36 @@ class MainWindow(Gtk.ApplicationWindow):
         previous = self._previous_location if self._switching else None
         was_switching = self._switching
         cancel_event = self._op_cancel
+        kind = self.busy_kind or "connect"
         self._op_id += 1
         self._op_cancel = None
         self.cli.cancel(cancel_event)
         self._pending_target = None
         self._switching = False
         self._previous_location = None
+        self._cancel_pending = True
+        self._after_cancel = (
+            ("switch", previous) if was_switching and previous is not None
+            else ("refresh", None)
+        )
+        # Keep the operation gate closed until the cancelled worker reports
+        # back.  The CLI kill is asynchronous (SIGTERM, then SIGKILL).
+        self.set_busy(kind, _("Отменяем…"))
+        self.toast(_("Операция отменена"), _("Проверяем состояние VPN…"), error=False)
+
+    def _finish_cancel(self) -> None:
+        """Run the post-cancel status check once the old worker is gone."""
+        if not self._cancel_pending:
+            return
+        self._cancel_pending = False
         self.clear_busy()
+        action = self._after_cancel
+        self._after_cancel = None
         # A cancel must not disable protection for a tunnel that is still up;
         # a fresh status decides.  A tunnel that is down stays untouched.
         self._rearm_watchdog_if_connected()
-        self.toast(_("Операция отменена"), _("Проверяем состояние VPN…"), error=False)
-        if was_switching and previous is not None:
-            self._check_after_cancel(previous)
+        if action is not None and action[0] == "switch" and action[1] is not None:
+            self._check_after_cancel(action[1])
         else:
             self.refresh_status()
 
@@ -2256,6 +2300,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _disconnect_done(self, payload, op_id: int | None = None) -> None:
         if op_id is not None and op_id != self._op_id:
+            self._finish_cancel()
             return
         self._op_cancel = None
         result, final = payload
@@ -2279,6 +2324,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _disconnect_error(self, err: Exception, op_id: int | None = None) -> None:
         if op_id is not None and op_id != self._op_id:
+            self._finish_cancel()
             return
         self._op_cancel = None
         self.clear_busy()
@@ -2291,7 +2337,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.toast(_("Операция отменена"), _("Проверяем состояние VPN…"), error=False)
             return
         title, hint = cli.describe_error(err)
-        details = err.details if isinstance(err, CliError) else traceback.format_exc()
+        details = self._error_details(err)
         if isinstance(err, CliError) and err.kind == "unknown":
             title = _("Не удалось отключиться")
         self.show_error(title, hint, details)
@@ -2333,7 +2379,6 @@ class MainWindow(Gtk.ApplicationWindow):
         except Exception:
             pass
         self._update_status_widgets()
-        self.dashboard.refresh()
         return False
 
     def cli_hint_for_text(self, text: str) -> str:
@@ -2624,7 +2669,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         def failed(err: Exception) -> None:
             self.clear_busy()
-            details = err.details if isinstance(err, CliError) else traceback.format_exc()
+            details = self._error_details(err)
             self.show_error(_("Не удалось изменить настройку"),
                             _("CLI отклонил изменение. Текущее значение восстановлено ниже."),
                             details)
@@ -2661,7 +2706,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         def failed(err: Exception) -> None:
             self.clear_busy()
-            details = err.details if isinstance(err, CliError) else traceback.format_exc()
+            details = self._error_details(err)
             self.show_error(_("Не удалось изменить настройки"),
                             _("CLI отклонил изменение. Проверьте значения и повторите попытку."),
                             details)
@@ -2804,8 +2849,8 @@ class MainWindow(Gtk.ApplicationWindow):
             if isinstance(err, blocklist.BlocklistError):
                 hint, details = str(err), err.details
             else:
-                hint, details = (_("Проверьте интернет-соединение и повторите попытку."),
-                                 traceback.format_exc())
+                hint = _("Проверьте интернет-соединение и повторите попытку.")
+                details = self._error_details(err)
             self.show_error(title, hint, details)
 
         self.run_async(job, done, failed)
@@ -2895,7 +2940,8 @@ class MainWindow(Gtk.ApplicationWindow):
         return None
 
     def _start_blocklist_apply(self, data, action: str) -> None:
-        was_connected = self.status.connected
+        was_connected = (self.status.connected
+                         and not getattr(self, "status_stale", False))
         previous_location = self.current_location() if was_connected else None
         cancel_event = threading.Event()
         self._blocklist_op = True
@@ -2905,16 +2951,47 @@ class MainWindow(Gtk.ApplicationWindow):
         self.exclusions_page.set_busy(True)
         self.exclusions_page.set_blocklist_busy("apply", 0, data.count)
 
+        progress = {
+            "added": 0,
+            "total": data.count,
+            "previous_mode": self.exclusion_mode,
+            "mode_changed": False,
+            "clear_started": False,
+        }
+
+        def restore_mode_before_clear() -> None:
+            """Undo an early mode switch if no list mutation has started."""
+            if not progress["mode_changed"] or progress["clear_started"]:
+                return
+            try:
+                self.cli.set_exclusion_mode(progress["previous_mode"])
+            except Exception:
+                log.warning("Could not restore exclusion mode", exc_info=True)
+
+        def cancel_early() -> None:
+            restore_mode_before_clear()
+            raise CliError("Operation cancelled", kind="cancelled")
+
         def job():
+            cli.raise_if_cancelled(cancel_event)
             if self.exclusion_mode != "general":
                 self.cli.set_exclusion_mode("general")
+                progress["mode_changed"] = True
+                if cancel_event.is_set():
+                    cancel_early()
             existing = self.cli.exclusions("general")
+            if cancel_event.is_set():
+                cancel_early()
             if action == "replace":
+                if cancel_event.is_set():
+                    cancel_early()
+                progress["clear_started"] = True
                 self.cli.clear_exclusions("general", cancel_event=cancel_event)
                 to_add = list(data.domains)
             else:
                 have = {domain.strip().lower() for domain in existing}
                 to_add = [domain for domain in data.domains if domain not in have]
+            progress["total"] = len(to_add)
             added = 0
             cancelled = False
             for start in range(0, len(to_add), blocklist.BATCH_SIZE):
@@ -2924,6 +3001,7 @@ class MainWindow(Gtk.ApplicationWindow):
                 batch = to_add[start:start + blocklist.BATCH_SIZE]
                 self.cli.add_exclusions(batch, "general", cancel_event=cancel_event)
                 added += len(batch)
+                progress["added"] = added
                 GLib.idle_add(self._blocklist_progress, added, len(to_add))
             items = self.cli.exclusions("general")
             try:
@@ -3014,12 +3092,30 @@ class MainWindow(Gtk.ApplicationWindow):
             self.clear_busy()
             self.exclusions_page.set_busy(False)
             self.exclusions_page.set_blocklist_busy(None)
+            added = progress["added"]
+            total = progress["total"]
             if isinstance(err, CliError) and err.kind == "cancelled":
-                self.toast(_("Применение остановлено"),
-                           _("Список исключений перечитан."), error=False)
+                if added:
+                    self.toast(
+                        _("Применение остановлено"),
+                        _("Добавлено {added} из {total}. "
+                          "Список исключений перечитан; можно повторить.").format(
+                            added=added, total=total),
+                        error=False,
+                    )
+                else:
+                    self.toast(
+                        _("Применение остановлено"),
+                        _("Список исключений перечитан. "
+                          "Проверьте его перед повторной попыткой."),
+                        error=False,
+                    )
             else:
                 title, hint = cli.describe_error(err)
-                details = err.details if isinstance(err, CliError) else traceback.format_exc()
+                if added:
+                    hint += " " + _("Успело добавиться: {added}.").format(
+                        added=added)
+                details = self._error_details(err)
                 self.show_error(_("Не удалось применить список"), hint, details)
             self.load_exclusions(force=True)
             self._after_blocklist_failure(was_connected, previous_location)
@@ -3111,7 +3207,9 @@ class MainWindow(Gtk.ApplicationWindow):
             self.exclusions_page.set_busy(False)
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
+            # The mode change may have reached the CLI before the follow-up
+            # read failed.  Re-read instead of leaving the old list on screen.
             self.load_exclusions(force=True)
 
         self.run_async(job, done, failed)
@@ -3198,7 +3296,8 @@ class MainWindow(Gtk.ApplicationWindow):
         if self.busy_or_excl:
             self.toast(_("Подождите"), _("Сейчас выполняется другая операция."), error=True)
             return
-        was_connected = self.status.connected
+        was_connected = (self.status.connected
+                         and not getattr(self, "status_stale", False))
         self._excl_op = True
         self.exclusions_page.set_busy(True)
 
@@ -3230,7 +3329,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self.exclusions_page.set_busy(False)
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
+            # The mutation may have reached the CLI before the follow-up read
+            # failed.  Re-read instead of leaving the old list on screen.
+            self.load_exclusions(force=True)
 
         self.run_async(job, done, failed)
 
@@ -3238,7 +3340,8 @@ class MainWindow(Gtk.ApplicationWindow):
         if self.busy_or_excl:
             self.toast(_("Подождите"), _("Сейчас выполняется другая операция."), error=True)
             return
-        was_connected = self.status.connected
+        was_connected = (self.status.connected
+                         and not getattr(self, "status_stale", False))
         self._excl_op = True
         self.exclusions_page.set_busy(True)
 
@@ -3272,7 +3375,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self.exclusions_page.set_busy(False)
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
+            # The mutation may have reached the CLI before the follow-up read
+            # failed.  Re-read instead of leaving the old list on screen.
+            self.load_exclusions(force=True)
 
         self.run_async(job, done, failed)
 
@@ -3290,7 +3396,8 @@ class MainWindow(Gtk.ApplicationWindow):
         if self.busy_or_excl:
             self.toast(_("Подождите"), _("Сейчас выполняется другая операция."), error=True)
             return
-        was_connected = self.status.connected
+        was_connected = (self.status.connected
+                         and not getattr(self, "status_stale", False))
         self._excl_op = True
         self.exclusions_page.set_busy(True)
 
@@ -3320,7 +3427,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self.exclusions_page.set_busy(False)
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
+            # The mutation may have reached the CLI before the follow-up read
+            # failed.  Re-read instead of leaving the old list on screen.
+            self.load_exclusions(force=True)
 
         self.run_async(job, done, failed)
 
@@ -3425,7 +3535,7 @@ class MainWindow(Gtk.ApplicationWindow):
             if isinstance(err, CliError) and err.kind == "unknown":
                 title = _("Не удалось выйти из аккаунта")
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
 
         self.run_async(self.cli.logout, done, failed)
 
@@ -3456,7 +3566,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.clear_busy()
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
 
         self.run_async(self.cli.check_update, done, failed)
 
@@ -3491,7 +3601,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.clear_busy()
             title, hint = cli.describe_error(err)
             self.show_error(title, hint,
-                            err.details if isinstance(err, CliError) else traceback.format_exc())
+                            self._error_details(err))
 
         self.run_async(self.cli.check_update, checked, check_failed)
 
@@ -3529,7 +3639,7 @@ class MainWindow(Gtk.ApplicationWindow):
                 self._notify_hidden_error(_("Обновление CLI отменено"), message)
                 return
             title, hint = cli.describe_error(err)
-            details = err.details if isinstance(err, CliError) else traceback.format_exc()
+            details = self._error_details(err)
             self.show_error(_("Не удалось обновить CLI"), hint, details)
             self._notify_hidden_error(_("Не удалось обновить CLI"), hint)
 
@@ -3614,7 +3724,7 @@ class MainWindow(Gtk.ApplicationWindow):
         def failed(err: Exception) -> None:
             self.clear_busy()
             title, hint = cli.describe_error(err)
-            details = err.details if isinstance(err, CliError) else traceback.format_exc()
+            details = self._error_details(err)
             self.show_error(_("Не удалось экспортировать журналы"), hint, details)
             self._notify_hidden_error(_("Не удалось экспортировать журналы"), hint)
 
@@ -3826,10 +3936,6 @@ class MainWindow(Gtk.ApplicationWindow):
     def _refresh_ui(self) -> None:
         self._update_status_widgets()
         self._update_location_widgets()
-        if self._last_page == "dashboard":
-            self.dashboard.refresh()
-        if self._last_page == "locations":
-            self.locations_page.refresh()
 
     def _refresh_static_ui(self) -> None:
         self._update_status_widgets()
@@ -3837,7 +3943,12 @@ class MainWindow(Gtk.ApplicationWindow):
         self._update_account_chip()
 
     def _update_status_widgets(self) -> None:
-        state = self.pending_state or self.status.state
+        state = effective_status_state(
+            self.status.state,
+            loaded=self.status_loaded,
+            stale=self.status_stale,
+            pending=self.pending_state,
+        )
         if state == "active":
             state = "connected"
         if self.status_loaded or self.pending_state:
@@ -3848,13 +3959,19 @@ class MainWindow(Gtk.ApplicationWindow):
         self.power.set_sensitive(
             self.cli.available and not (self.busy and self.busy_kind in ("connect", "disconnect"))
         )
-        can_cancel = bool(self.busy and self.busy_kind in ("connect", "disconnect"))
+        can_cancel = bool(
+            self.busy and self.busy_kind in ("connect", "disconnect")
+            and not getattr(self, "_cancel_pending", False)
+        )
         self.cancel_btn.set_visible(can_cancel)
         self.cancel_btn.set_sensitive(can_cancel)
 
         if not self.cli.available:
             title, sub = _("CLI не найден"), _("Установите adguardvpn-cli")
             pill_text, pill_kind = _("CLI не найден"), "danger"
+        elif self.busy and getattr(self, "_cancel_pending", False):
+            title, sub = _("Отменяем…"), _("Останавливаем операцию")
+            pill_text, pill_kind = _("Отменяем…"), "warn"
         elif self.busy and self.busy_kind in ("connect", "disconnect"):
             if state == "disconnecting":
                 title, sub = _("Отключение…"), _("Останавливаем туннель")
@@ -3875,6 +3992,12 @@ class MainWindow(Gtk.ApplicationWindow):
         elif not self.status_loaded:
             title, sub = _("Проверяем статус…"), _("Спрашиваем adguardvpn-cli")
             pill_text, pill_kind = _("Проверка…"), None
+        elif state == "stale":
+            title, sub = (
+                _("Статус устарел"),
+                _("Не удалось получить состояние VPN. Проверьте подключение."),
+            )
+            pill_text, pill_kind = _("Статус устарел"), "warn"
         elif state == "connected":
             loc = self.current_location()
             title, sub = _("Защищено"), (loc.title if loc else (self.status.location or _("Туннель активен")))
@@ -3916,7 +4039,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if loc is not None:
             self.side_flag.set_text(loc.flag)
             self.side_city.set_text(loc.title or "—")
-            if self.status.connected:
+            if self.status.connected and not self.status_stale:
                 self.side_loc_caption.set_text(_("ЛОКАЦИЯ"))
                 self.side_country.set_text(loc.subtitle or _("Локация"))
             else:
@@ -4019,10 +4142,18 @@ class MainWindow(Gtk.ApplicationWindow):
     def _tray_update(self) -> None:
         if self._indicator is None:
             return
-        state = self.pending_state or self.status.state
+        state = effective_status_state(
+            self.status.state,
+            loaded=self.status_loaded,
+            stale=self.status_stale,
+            pending=self.pending_state,
+        )
         if state == "active":
             state = "connected"
-        if state == "connected":
+        if state == "stale":
+            icon_name = "tray-disconnected.png"
+            status_text = _("Статус устарел")
+        elif state == "connected":
             icon_name = "tray-connected.png"
             status_text = _("Подключено")
             loc = self.current_location()
@@ -4045,9 +4176,17 @@ class MainWindow(Gtk.ApplicationWindow):
                 pass
         try:
             self._tray_status.set_label(status_text)
-            self._tray_toggle.set_label(_("Отключиться") if state == "connected" else _("Подключиться"))
-            self._tray_toggle.set_sensitive(not self.busy and self.cli.available)
-            self._tray_fastest.set_sensitive(not self.busy and self.cli.available)
+            if state == "stale":
+                toggle_text = _("Проверить статус")
+            elif state == "connected":
+                toggle_text = _("Отключиться")
+            else:
+                toggle_text = _("Подключиться")
+            self._tray_toggle.set_label(toggle_text)
+            self._tray_toggle.set_sensitive(
+                not self.busy and not self._cancel_pending and self.cli.available)
+            self._tray_fastest.set_sensitive(
+                not self.busy and not self._cancel_pending and self.cli.available)
             self._indicator.set_title(f"AdGuard VPN — {status_text}")
         except Exception:
             pass
@@ -4055,6 +4194,20 @@ class MainWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
     # Errors / async
     # ------------------------------------------------------------------
+    @staticmethod
+    def _error_details(err: Exception) -> str:
+        """Return useful details for a worker exception.
+
+        ``traceback.format_exc()`` only works inside an ``except`` block.  The
+        callbacks run later on the GTK thread, where it would return
+        ``NoneType: None``; the exception object still carries its traceback.
+        """
+        if isinstance(err, CliError):
+            return err.details
+        return "".join(
+            traceback.format_exception(type(err), err, err.__traceback__)
+        )
+
     def run_async(self, func, on_success=None, on_error=None) -> None:
         def worker():
             try:

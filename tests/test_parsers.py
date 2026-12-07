@@ -67,6 +67,43 @@ class StatusParsingTests(unittest.TestCase):
         st = AdGuardCLI.parse_status("VPN is starting")
         self.assertEqual(st.state, "connecting")
 
+    def test_status_unavailable_is_unknown(self):
+        for text in ("Status unavailable", "VPN status unavailable"):
+            with self.subTest(text=text):
+                st = AdGuardCLI.parse_status(text)
+                self.assertEqual(st.state, "unknown")
+                self.assertFalse(st.connected)
+
+    def test_negative_connected_to_is_not_connected(self):
+        for text in (
+            "Not connected to VPN",
+            "VPN is not connected",
+            "You are not connected",
+        ):
+            with self.subTest(text=text):
+                st = AdGuardCLI.parse_status(text)
+                self.assertEqual(st.state, "disconnected")
+                self.assertFalse(st.connected)
+                self.assertIsNone(st.location)
+
+    def test_connected_to_must_start_the_line(self):
+        st = AdGuardCLI.parse_status(
+            "Diagnostic: connected to the service wrapper")
+        self.assertEqual(st.state, "unknown")
+        self.assertFalse(st.connected)
+
+    def test_active_variants_are_connected(self):
+        for text in ("VPN active", "VPN is active"):
+            with self.subTest(text=text):
+                st = AdGuardCLI.parse_status(text)
+                self.assertEqual(st.state, "active")
+                self.assertTrue(st.connected)
+
+    def test_not_active_is_not_connected(self):
+        st = AdGuardCLI.parse_status("VPN is not active")
+        self.assertEqual(st.state, "unknown")
+        self.assertFalse(st.connected)
+
     def test_unknown(self):
         st = AdGuardCLI.parse_status("something unexpected")
         self.assertEqual(st.state, "unknown")
@@ -84,6 +121,16 @@ class LicenseParsingTests(unittest.TestCase):
     def test_logged_out(self):
         lic = AdGuardCLI.parse_license("You are not logged in")
         self.assertFalse(lic.logged_in)
+
+    def test_plan_banner_alone_is_not_a_login(self):
+        for text in (
+            "You are using the PREMIUM version",
+            "Please log in to view. You are using the PREMIUM version",
+        ):
+            with self.subTest(text=text):
+                lic = AdGuardCLI.parse_license(text)
+                self.assertFalse(lic.logged_in)
+                self.assertIsNone(lic.email)
 
 
 class ConfigParsingTests(unittest.TestCase):

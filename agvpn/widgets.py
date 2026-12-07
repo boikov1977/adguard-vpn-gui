@@ -21,6 +21,23 @@ AMBER = (1.0, 0.81, 0.44)
 MUTED = (0.56, 0.66, 0.62)
 
 
+def effective_status_state(state: str, *, loaded: bool, stale: bool,
+                           pending: str | None = None) -> str:
+    """Return the state the UI is allowed to present.
+
+    The last successful status is kept for diagnostics, but it must not keep
+    claiming "protected" after a failed poll.  A pending connect/disconnect
+    is the newest truth and wins over both.
+    """
+    if pending:
+        return pending
+    if not loaded:
+        return "unknown"
+    if stale:
+        return "stale"
+    return state
+
+
 def icon(name: str, size: int = 18, dim: bool = False) -> Gtk.Image:
     try:
         theme = Gtk.IconTheme.get_default()

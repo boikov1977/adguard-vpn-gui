@@ -467,51 +467,65 @@ class AdGuardCLI:
                cancel_event: threading.Event | None = None) -> VpnStatus:
         result = self._run(["status"], timeout=timeout, cancel_event=cancel_event)
         if result.code != 0 and not _says_not_logged_in(result.text):
-            # shortcut: rc for a stopped tunnel is unverified (disconnecting
-            # here is not allowed), so accept any state the CLI still
-            # describes; only unparseable output is a real error.
             parsed = self.parse_status(result.text)
-            if parsed.state == "unknown":
-                self._raise_for_output(result)
-            return parsed
+            # A non-zero rc can still describe a stopped or starting tunnel,
+            # but it cannot prove that the tunnel is connected: error output
+            # may contain "connected to" as a negative or diagnostic phrase.
+            if parsed.state in ("disconnected", "connecting"):
+                return parsed
+            self._raise_for_output(result)
         return self.parse_status(result.text)
 
     @staticmethod
     def parse_status(text: str) -> VpnStatus:
         raw = strip_ansi(text).strip()
         lines = [line.strip() for line in raw.splitlines() if line.strip()]
-        first = (lines[0] if lines else "").lower()
+        low_lines = [line.lower() for line in lines]
+        first = low_lines[0] if low_lines else ""
         status = VpnStatus(raw=raw)
         status.details = lines[1:]
 
-        if "vpn is disconnected" in first or first.startswith("vpn is not connected"):
+        # Order matters: a negative phrase such as "Not connected to VPN"
+        # must win over the positive "connected to" substring.  An
+        # unavailable status is unknown, never "active"/protected.
+        if _says_not_logged_in(raw):
             status.state = "disconnected"
+        elif any("vpn is disconnected" in line
+                 or "vpn is not connected" in line
+                 or line.startswith("not connected")
+                 or "you are not connected" in line
+                 or line == "disconnected"
+                 for line in low_lines):
+            status.state = "disconnected"
+        elif any("status unavailable" in line or "status is unavailable" in line
+                 for line in low_lines):
+            status.state = "unknown"
         elif "vpn is connected" in first or "you are connected" in first:
             status.state = "connected"
+        elif ("vpn is active" in first or "vpn active" in first) and "not active" not in first:
+            status.state = "active"
         elif "vpn is starting" in first or "connecting" in first:
             status.state = "connecting"
-        elif "status unavailable" in first or "vpn active" in first:
-            status.state = "active"
-        elif _says_not_logged_in(raw):
-            status.state = "disconnected"
-        elif any("connected to" in line.lower() for line in lines):
+        elif any(re.match(r"^connected to\b", line) for line in low_lines):
             status.state = "connected"
         else:
             status.state = "unknown"
 
-        for line in lines:
-            low = line.lower()
-            if "connected to" in low:
-                value = re.sub(r"^.*?connected to\s*", "", line, flags=re.I)
-                value = re.sub(r"\s+in\s+\S+\s+mode.*$", "", value, flags=re.I)
-                value = value.strip(" .\"'")
-                if value and not status.location:
-                    status.location = value
-        if status.state == "connected" and not status.location and lines:
-            for line in lines[1:]:
-                if "mode" not in line.lower():
-                    status.location = line.strip(" .")
-                    break
+        if status.connected:
+            for line in lines:
+                low = line.lower()
+                if "connected to" in low and not re.search(
+                        r"\bnot\s+connected\s+to\b", low):
+                    value = re.sub(r"^.*?connected to\s*", "", line, flags=re.I)
+                    value = re.sub(r"\s+in\s+\S+\s+mode.*$", "", value, flags=re.I)
+                    value = value.strip(" .\"'")
+                    if value and not status.location:
+                        status.location = value
+            if status.state == "connected" and not status.location and lines:
+                for line in lines[1:]:
+                    if "mode" not in line.lower() and "not connected" not in line.lower():
+                        status.location = line.strip(" .")
+                        break
         return status
 
     def connect(self, location: str | None = None, fastest: bool = False,
@@ -636,8 +650,8 @@ class AdGuardCLI:
         match = re.search(r"valid until\s+([0-9][0-9.\-/]+)", clean, flags=re.I)
         if match:
             lic.valid_until = match.group(1).strip()
-        if not lic.logged_in and "premium" in low and "version" in low:
-            lic.logged_in = True
+        # A plan banner alone does not prove a session: "Please log in to
+        # view your PREMIUM version" must stay logged out.
         return lic
 
     def list_locations(self, timeout: float = 60) -> list[Location]:
@@ -776,10 +790,13 @@ class AdGuardCLI:
         if isinstance(value, bool):
             value = util.bool_word(value)
         result = self._run(["config", sub, str(value)], timeout=timeout)
-        low = result.text.lower()
-        if result.code != 0 or ("error" in low and "config has been updated" not in low):
-            raise CliError(f"Could not apply {key}", kind="unknown", result=result)
+        # Classify auth/not-logged-in/location errors before the generic
+        # success check; otherwise a cancelled password prompt becomes an
+        # unhelpful "unknown" error.
         self._raise_for_output(result)
+        low = result.text.lower()
+        if "error" in low and "config has been updated" not in low:
+            raise CliError(f"Could not apply {key}", kind="unknown", result=result)
         return result
 
     # -- exclusions ----------------------------------------------------------
@@ -805,7 +822,16 @@ class AdGuardCLI:
         result = self._run(["site-exclusions", "mode"], timeout=timeout)
         self._raise_for_output(result)
         match = re.search(r"mode is\s+([A-Za-z]+)", result.text, flags=re.I)
-        return (match.group(1).lower() if match else "general")
+        if not match:
+            raise CliError(
+                "Could not determine exclusion mode", kind="unknown",
+                result=result)
+        mode = match.group(1).lower()
+        if mode not in ("general", "selective"):
+            raise CliError(
+                f"Unknown exclusion mode: {mode}", kind="unknown",
+                result=result)
+        return mode
 
     def set_exclusion_mode(self, mode: str, timeout: float = 30) -> CliResult:
         result = self._run(["site-exclusions", "mode", mode], timeout=timeout)
@@ -820,8 +846,9 @@ class AdGuardCLI:
         if mode:
             args += ["--for-mode", mode]
         result = self._run(args, timeout=timeout, cancel_event=cancel_event)
+        self._raise_for_output(result)
         low = result.text.lower()
-        if result.code != 0 or "successfully added" not in low:
+        if "successfully added" not in low:
             raise CliError("Could not add exclusions", kind="unknown", result=result)
         return result
 
@@ -830,8 +857,9 @@ class AdGuardCLI:
         if mode:
             args += ["--for-mode", mode]
         result = self._run(args, timeout=timeout)
+        self._raise_for_output(result)
         low = result.text.lower()
-        if result.code != 0 or "successfully removed" not in low:
+        if "successfully removed" not in low:
             raise CliError("Could not remove exclusions", kind="unknown", result=result)
         return result
 
@@ -842,15 +870,12 @@ class AdGuardCLI:
         if mode:
             args += ["--for-mode", mode]
         result = self._run(args, timeout=timeout, cancel_event=cancel_event)
-        if result.code != 0:
-            raise CliError("Could not clear exclusions", kind="unknown", result=result)
+        self._raise_for_output(result)
         return result
 
     # -- account -------------------------------------------------------------
     def logout(self, timeout: float = 60) -> CliResult:
         result = self._run(["logout"], timeout=timeout)
-        if result.code != 0:
-            raise CliError("Logout failed", kind="unknown", result=result)
         self._raise_for_output(result)
         return result
 

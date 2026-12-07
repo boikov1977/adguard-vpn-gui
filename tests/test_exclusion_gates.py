@@ -56,6 +56,7 @@ class _FakeWindow:
         self.settings_page = mock.Mock()
         self.dashboard = mock.Mock()
         self.toast = mock.Mock()
+        self._error_details = MainWindow._error_details
         self.set_busy = mock.Mock()
         self.clear_busy = mock.Mock()
         self.apply_status = mock.Mock()
@@ -301,6 +302,38 @@ class LateExclusionsAnswerTests(unittest.TestCase):
         self.assertFalse(window._exclusions_loaded)
         window.exclusions_page.set_data.assert_not_called()
         self.assertEqual(window.exclusions, [])
+
+
+class ExclusionFailureReloadTests(unittest.TestCase):
+    """A failed mutation must re-read the list instead of showing stale data."""
+
+    def _window(self) -> _FakeWindow:
+        window = _FakeWindow()
+        window.show_error = mock.Mock()
+        window.load_exclusions = mock.Mock()
+        return window
+
+    def test_add_failure_reloads_the_list(self):
+        window = self._window()
+        window.cli.add_exclusions.side_effect = CliError(
+            "Not logged in", kind="not_logged_in")
+        window.add_exclusions(["a.com"], "general")
+        window.load_exclusions.assert_called_once_with(force=True)
+
+    def test_remove_failure_reloads_the_list(self):
+        window = self._window()
+        window.cli.remove_exclusions.side_effect = CliError(
+            "Command failed", kind="unknown")
+        window.remove_exclusion("a.com", "general")
+        window.load_exclusions.assert_called_once_with(force=True)
+
+    def test_clear_failure_reloads_the_list(self):
+        window = self._window()
+        window.confirm = mock.Mock(return_value=True)
+        window.cli.clear_exclusions.side_effect = CliError(
+            "Command failed", kind="unknown")
+        window.confirm_clear_exclusions("general", 1)
+        window.load_exclusions.assert_called_once_with(force=True)
 
 
 class BusyToastTests(unittest.TestCase):

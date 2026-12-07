@@ -49,6 +49,24 @@ class ReadOnlyErrorTests(unittest.TestCase):
         status = cli_with(read("status_disconnected_ansi.txt"), code=1).status()
         self.assertEqual(status.state, "disconnected")
 
+    def test_status_unavailable_at_rc1_is_an_error(self):
+        with self.assertRaises(CliError):
+            cli_with("Status unavailable\n", code=1).status()
+
+    def test_status_connected_at_rc1_is_an_error(self):
+        with self.assertRaises(CliError):
+            cli_with(
+                "VPN is connected\nConnected to Helsinki, Finland\n", code=1
+            ).status()
+
+    def test_negative_connected_to_at_rc1_is_disconnected(self):
+        status = cli_with(
+            "Error: failed\nNot connected to VPN\n", code=1
+        ).status()
+        self.assertEqual(status.state, "disconnected")
+        self.assertFalse(status.connected)
+        self.assertIsNone(status.location)
+
     def test_status_with_alternate_not_logged_in_text(self):
         status = cli_with("Please log in to check status\n", code=11).status()
         self.assertEqual(status.state, "disconnected")
@@ -89,6 +107,14 @@ class ReadOnlyErrorTests(unittest.TestCase):
         ).license()
         self.assertFalse(lic.logged_in)
 
+    def test_license_plan_banner_alone_is_not_a_login(self):
+        lic = cli_with(
+            "Please log in to view. You are using the PREMIUM version\n",
+            code=11,
+        ).license()
+        self.assertFalse(lic.logged_in)
+        self.assertIsNone(lic.email)
+
     def test_locations_error_is_raised(self):
         with self.assertRaises(CliError):
             cli_with("Error: service unavailable\n", code=1).list_locations()
@@ -103,6 +129,54 @@ class ReadOnlyErrorTests(unittest.TestCase):
     def test_config_error_is_raised(self):
         with self.assertRaises(CliError):
             cli_with("Error: service unavailable\n", code=1).config_show()
+
+
+class ExclusionModeTests(unittest.TestCase):
+    def test_known_mode_is_parsed(self):
+        self.assertEqual(
+            cli_with("Exclusions mode is selective\n").exclusion_mode(),
+            "selective",
+        )
+
+    def test_garbage_is_an_error_not_a_general_fallback(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("some unexpected output\n").exclusion_mode()
+        self.assertEqual(ctx.exception.kind, "unknown")
+
+    def test_unknown_mode_name_is_an_error(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("Exclusions mode is something\n").exclusion_mode()
+        self.assertEqual(ctx.exception.kind, "unknown")
+
+
+class MutationErrorClassificationTests(unittest.TestCase):
+    """Mutating methods must preserve auth/not-logged-in/location kinds."""
+
+    def test_set_setting_keeps_password_cancel_kind(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("no password was provided\n", code=1).set_setting(
+                "mode", "tun")
+        self.assertEqual(ctx.exception.kind, "auth_cancelled")
+
+    def test_add_exclusions_keeps_not_logged_in_kind(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("Not logged in\n", code=1).add_exclusions(["a.com"])
+        self.assertEqual(ctx.exception.kind, "not_logged_in")
+
+    def test_remove_exclusions_keeps_incorrect_password_kind(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("incorrect password\n", code=1).remove_exclusions(["a.com"])
+        self.assertEqual(ctx.exception.kind, "auth_failed")
+
+    def test_clear_exclusions_keeps_location_kind(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("Location unavailable\n", code=1).clear_exclusions()
+        self.assertEqual(ctx.exception.kind, "location")
+
+    def test_logout_keeps_not_logged_in_kind(self):
+        with self.assertRaises(CliError) as ctx:
+            cli_with("Not logged in\n", code=1).logout()
+        self.assertEqual(ctx.exception.kind, "not_logged_in")
 
 
 class CheckUpdateTests(unittest.TestCase):

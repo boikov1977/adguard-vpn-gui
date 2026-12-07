@@ -15,8 +15,8 @@ from . import blocklist, cli, locations, util  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 from .widgets import (  # noqa: E402
     ActivityItem, EmptyState, LocationRow, SegmentedControl, StatTile,
-    card, hbox, icon, label, page_header, pill, section_label, setting_row,
-    spacer, vbox,
+    card, effective_status_state, hbox, icon, label, page_header, pill,
+    section_label, setting_row, spacer, vbox,
 )
 
 DOMAIN_RE = re.compile(
@@ -261,7 +261,12 @@ class DashboardPage(Page):
         status = self.win.status
         busy = self.win.busy
         pending = self.win.pending_state
-        state = pending or (status.state if status else "unknown")
+        state = effective_status_state(
+            status.state if status else "unknown",
+            loaded=bool(getattr(self.win, "status_loaded", True)),
+            stale=bool(getattr(self.win, "status_stale", False)),
+            pending=pending,
+        )
         connected = state == "connected" or state == "active"
         connecting = state in ("connecting", "disconnecting") or busy
 
@@ -302,6 +307,14 @@ class DashboardPage(Page):
             self.primary_btn.get_style_context().remove_class("danger")
             self.primary_btn.get_style_context().add_class("primary")
             self.secondary_btn.set_label(_("Локации"))
+        elif state == "stale":
+            self.hero_title.set_text(_("Статус устарел"))
+            self.hero_sub.set_text(
+                _("Не удалось получить состояние VPN. Проверьте подключение."))
+            self.primary_btn.set_label(_("Проверить статус"))
+            self.primary_btn.get_style_context().remove_class("danger")
+            self.primary_btn.get_style_context().add_class("primary")
+            self.secondary_btn.set_label(_("Выбрать локацию"))
         elif state == "unknown":
             self.hero_title.set_text(_("Статус неизвестен"))
             self.hero_sub.set_text(_("CLI не сообщил состояние. Нажмите «Обновить»."))
@@ -402,6 +415,13 @@ class DashboardPage(Page):
                     _("Реальный ping сервера неизвестен: в журнале CLI нет записи "
                       "о выбранном сервере. Оценка AdGuard не выдаётся за измерение.")
                 )
+        elif state == "stale":
+            self.hero_ping_caption.set_visible(False)
+            self.hero_ping.set_text("—")
+            self.hero_ping.set_tooltip_text(
+                _("Статус VPN неизвестен: реальный ping не измерялся.")
+            )
+            ctx.add_class("pill-warn")
         elif loc:
             self.hero_ping_caption.set_visible(False)
             self.hero_ping.set_text(_("не подключено"))

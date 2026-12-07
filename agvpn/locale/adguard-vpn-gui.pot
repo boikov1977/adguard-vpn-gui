@@ -2176,3 +2176,48 @@ msgstr ""
 #: agvpn/app.py: tunnel watchdog
 msgid "Подключитесь вручную, если VPN не восстановился."
 msgstr ""
+
+#: agvpn/app.py
+msgid "Статус устарел"
+msgstr ""
+
+#: agvpn/app.py
+msgid "Не удалось получить состояние VPN. Проверьте подключение."
+msgstr ""
+
+#: agvpn/app.py
+msgid "Проверить статус"
+msgstr ""
+
+#: agvpn/app.py
+msgid "Проверяем статус VPN…"
+msgstr ""
+
+#: agvpn/app.py
+msgid "Дождитесь ответа CLI."
+msgstr ""
+
+#: agvpn/app.py
+msgid "Выберите локацию после ответа CLI."
+msgstr ""
+
+#: agvpn/app.py
+msgid "Отменяем…"
+msgstr ""
+
+#: agvpn/app.py
+msgid "Останавливаем операцию"
+msgstr ""
+
+#: agvpn/app.py
+msgid "Список исключений перечитан. Проверьте его перед повторной попыткой."
+msgstr ""
+
+#: agvpn/app.py
+#, python-brace-format
+msgid "Успело добавиться: {added}."
+msgstr ""
+
+#: agvpn/pages.py
+msgid "Статус VPN неизвестен: реальный ping не измерялся."
+msgstr ""

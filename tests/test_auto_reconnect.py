@@ -301,7 +301,10 @@ class _CancelWindow:
         )
         self.watchdog = mock.Mock()
         self.toast = mock.Mock()
+        self.set_busy = mock.Mock()
         self.refresh_status = mock.Mock()
+        self._cancel_pending = False
+        self._after_cancel = None
         self.run_async = lambda job, done, *args: done(job())
 
         def clear_busy():
@@ -309,16 +312,23 @@ class _CancelWindow:
 
         self.clear_busy = clear_busy
         self.cancel_operation = types.MethodType(MainWindow.cancel_operation, self)
+        self._finish_cancel = types.MethodType(MainWindow._finish_cancel, self)
         self._rearm_watchdog_if_connected = types.MethodType(
             MainWindow._rearm_watchdog_if_connected, self
         )
 
 
 class CancelOperationTests(unittest.TestCase):
-    def test_cancel_keeps_the_watchdog_armed(self):
+    def test_cancel_keeps_the_watchdog_armed_after_the_worker_stops(self):
         window = _CancelWindow()
         window.cancel_operation()
 
+        # The old worker is still dying: no status decision yet.
+        window.set_busy.assert_called_once()
+        window.watchdog.connected.assert_not_called()
+        window.watchdog.disarm.assert_not_called()
+
+        window._finish_cancel()
         window.watchdog.connected.assert_called_once()
         window.watchdog.disarm.assert_not_called()
         window.refresh_status.assert_called_once()
@@ -326,6 +336,7 @@ class CancelOperationTests(unittest.TestCase):
     def test_cancel_with_the_tunnel_down_does_not_arm(self):
         window = _CancelWindow(VpnStatus(state="disconnected"))
         window.cancel_operation()
+        window._finish_cancel()
 
         window.watchdog.connected.assert_not_called()
         window.watchdog.disarm.assert_not_called()
@@ -337,6 +348,7 @@ class CancelOperationTests(unittest.TestCase):
             VpnStatus(state="connected"),
         ]
         window.cancel_operation()
+        window._finish_cancel()
 
         self.assertEqual(window.cli.status.call_count, 2)
         window.watchdog.connected.assert_called_once()
@@ -363,6 +375,7 @@ class _DisconnectResultWindow:
         self.hide_banner = mock.Mock()
         self.toast = mock.Mock()
         self.show_error = mock.Mock()
+        self._error_details = MainWindow._error_details
         self._notify_hidden_error = mock.Mock()
         self.refresh_status = mock.Mock()
         self._disconnect_done = types.MethodType(MainWindow._disconnect_done, self)
