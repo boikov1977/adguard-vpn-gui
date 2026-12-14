@@ -465,7 +465,22 @@ class AdGuardCLI:
 
     def status(self, timeout: float = 20,
                cancel_event: threading.Event | None = None) -> VpnStatus:
-        result = self._run(["status"], timeout=timeout, cancel_event=cancel_event)
+        try:
+            result = self._run(["status"], timeout=timeout, cancel_event=cancel_event)
+        except CliError as exc:
+            # The CLI prints the state before it starts its background network
+            # work (update/auth checks).  On a slow or filtered network those
+            # checks can exceed the GUI's deadline even though the answer is
+            # already on stdout.  Trust only a conservative state from that
+            # output: a killed process cannot prove that the tunnel is up.
+            if exc.kind == "timeout" and exc.result is not None:
+                parsed = self.parse_status(exc.result.text)
+                if parsed.state in ("disconnected", "connecting"):
+                    log.warning(
+                        "Status timed out after %.0fs; using partial output: %s",
+                        timeout, parsed.state)
+                    return parsed
+            raise
         if result.code != 0 and not _says_not_logged_in(result.text):
             parsed = self.parse_status(result.text)
             # A non-zero rc can still describe a stopped or starting tunnel,

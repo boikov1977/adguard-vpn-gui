@@ -73,6 +73,22 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.8" date="2026-12-14">
+      <description>
+        <p xml:lang="ru">Если CLI не завершает `status` за 20 секунд, но уже
+          вывел «VPN is disconnected», интерфейс использует этот осторожный
+          ответ вместо «статус неизвестен»; подключение из оборванного вывода
+          не принимается. После ошибки боковая панель больше не показывает
+          «Проверяем статус…» бесконечно, а повторные ошибки предлагают
+          проверить сеть и журнал CLI.</p>
+        <p>When the CLI does not finish `status` within 20 seconds but has
+          already printed "VPN is disconnected", the UI uses that
+          conservative answer instead of an unknown state; a connection is
+          never inferred from a killed process. After a failure the sidebar
+          no longer claims to be checking forever, and repeated failures
+          point to the network and the CLI log.</p>
+      </description>
+    </release>
     <release version="1.2.7" date="2026-12-07">
       <description>
         <p xml:lang="ru">Статус VPN больше не показывается как «Защищено»

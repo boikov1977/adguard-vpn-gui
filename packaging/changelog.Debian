@@ -1,3 +1,21 @@
+adguard-vpn-gui (1.2.8) unstable; urgency=medium
+
+  * Если adguardvpn-cli не завершает `status` за 20 секунд, но уже вывел
+    «VPN is disconnected», GUI использует этот осторожный ответ вместо
+    «статус неизвестен». Состояния подключения из оборванного вывода не
+    принимаются.
+  * После первой ошибки статуса боковая панель показывает «Статус
+    неизвестен», после повторных — «CLI не отвечает». Подсказка теперь
+    предлагает проверить сеть и журнал CLI, а не установку CLI.
+  * When adguardvpn-cli does not finish `status` within 20 seconds but has
+    already printed "VPN is disconnected", the GUI uses that conservative
+    answer instead of showing an unknown state. Connected/active states
+    from a killed process are never trusted. The sidebar leaves "checking"
+    after a failure, and repeated failures point to the network and CLI log
+    instead of suggesting a reinstall.
+
+ -- boikov1977 <boikov1977@users.noreply.github.com>  Mon, 14 Dec 2026 20:53:16 +1000
+
 adguard-vpn-gui (1.2.7) unstable; urgency=medium
 
   * Статус больше не показывает «Защищено», если опрос CLI упал: интерфейс

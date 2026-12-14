@@ -111,6 +111,16 @@ class ShutdownRaceTests(unittest.TestCase):
 
 
 class StatusCancelTests(unittest.TestCase):
+    @staticmethod
+    def _timeout_error(stdout: str) -> CliError:
+        return CliError(
+            "Command timed out", kind="timeout",
+            result=CliResult(
+                argv=["adguardvpn-cli", "status"], code=-15,
+                stdout=stdout, stderr="", timed_out=True,
+            ),
+        )
+
     def test_status_passes_cancel_event(self):
         cli = bare_cli()
         event = threading.Event()
@@ -120,6 +130,49 @@ class StatusCancelTests(unittest.TestCase):
         self.assertEqual(status.state, "disconnected")
         cli._run.assert_called_once_with(
             ["status"], timeout=20, cancel_event=event)
+
+    def test_timed_out_status_uses_conservative_partial_output(self):
+        # The CLI prints the state before its network checks and can exceed
+        # the deadline during them.  A stopped/starting tunnel is safe to
+        # report; a killed process must not be able to claim a connection.
+        cases = (
+            ("VPN is disconnected\nYou can connect...\n", "disconnected"),
+            ("VPN is starting\n", "connecting"),
+        )
+        for stdout, expected in cases:
+            with self.subTest(expected=expected):
+                cli = bare_cli()
+                cli._run = mock.Mock(side_effect=self._timeout_error(stdout))
+                status = cli.status()
+                self.assertEqual(status.state, expected)
+
+    def test_timed_out_status_does_not_trust_a_connection(self):
+        cli = bare_cli()
+        cli._run = mock.Mock(
+            side_effect=self._timeout_error("VPN is connected\n"))
+        with self.assertRaises(CliError) as ctx:
+            cli.status()
+        self.assertEqual(ctx.exception.kind, "timeout")
+
+    def test_timed_out_status_without_output_is_raised(self):
+        cli = bare_cli()
+        cli._run = mock.Mock(side_effect=self._timeout_error(""))
+        with self.assertRaises(CliError) as ctx:
+            cli.status()
+        self.assertEqual(ctx.exception.kind, "timeout")
+
+    def test_cancelled_status_ignores_partial_output(self):
+        cli = bare_cli()
+        cli._run = mock.Mock(side_effect=CliError(
+            "Operation cancelled", kind="cancelled",
+            result=CliResult(
+                argv=[], code=-15, stdout="VPN is disconnected\n",
+                stderr="", timed_out=True,
+            ),
+        ))
+        with self.assertRaises(CliError) as ctx:
+            cli.status()
+        self.assertEqual(ctx.exception.kind, "cancelled")
 
     def test_cancelled_status_raises_without_spawning(self):
         cli = bare_cli()

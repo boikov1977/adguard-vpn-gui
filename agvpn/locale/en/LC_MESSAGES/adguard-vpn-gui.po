@@ -2,7 +2,7 @@
 # Russian is the source language; this catalog provides the English UI.
 msgid ""
 msgstr ""
-"Project-Id-Version: AdGuard VPN GUI 1.2.7\n"
+"Project-Id-Version: AdGuard VPN GUI 1.2.8\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-11-22 11:08+1000\n"
 "PO-Revision-Date: 2026-11-22 12:00+1000\n"
@@ -2252,3 +2252,7 @@ msgstr "Added before the failure: {added}."
 #: agvpn/pages.py
 msgid "Статус VPN неизвестен: реальный ping не измерялся."
 msgstr "VPN status is unknown: no real ping was measured."
+
+#: agvpn/app.py
+msgid "Проверьте сеть и журнал CLI."
+msgstr "Check your network connection and the CLI log."

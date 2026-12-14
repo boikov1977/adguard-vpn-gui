@@ -1463,7 +1463,7 @@ class MainWindow(Gtk.ApplicationWindow):
                 if self._status_failures == 3 and not initial:
                     self.toast(
                         _("CLI не отвечает"),
-                        _("Не удалось получить статус. Проверьте установку adguardvpn-cli."),
+                        _("Проверьте сеть и журнал CLI."),
                         error=True,
                     )
                 self._schedule_status_poll()
@@ -3990,8 +3990,15 @@ class MainWindow(Gtk.ApplicationWindow):
             }.get(self.busy_kind, (_("Работаем…"), ""))
             pill_text, pill_kind = _("Подождите…"), "warn"
         elif not self.status_loaded:
-            title, sub = _("Проверяем статус…"), _("Спрашиваем adguardvpn-cli")
-            pill_text, pill_kind = _("Проверка…"), None
+            if self._status_failures >= 2:
+                title, sub = _("CLI не отвечает"), _("Проверьте сеть и журнал CLI.")
+                pill_text, pill_kind = _("CLI не отвечает"), "danger"
+            elif self._status_failures:
+                title, sub = _("Статус неизвестен"), _("Нажмите «Обновить»")
+                pill_text, pill_kind = _("Неизвестно"), "warn"
+            else:
+                title, sub = _("Проверяем статус…"), _("Спрашиваем adguardvpn-cli")
+                pill_text, pill_kind = _("Проверка…"), None
         elif state == "stale":
             title, sub = (
                 _("Статус устарел"),

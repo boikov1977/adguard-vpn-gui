@@ -7,6 +7,7 @@ stub, and the presentation rule is a pure function.
 from __future__ import annotations
 
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from agvpn.app import MainWindow  # noqa: E402
 from agvpn.cli import CliError, VpnStatus  # noqa: E402
+from agvpn.i18n import _  # noqa: E402
 from agvpn.widgets import effective_status_state  # noqa: E402
 
 
@@ -70,6 +72,64 @@ class _StatusWindow:
         pass
 
 
+class _StatusWidgetsWindow:
+    """Duck-typed window for the pure status-summary part of the sidebar."""
+
+    def __init__(self, failures: int, loaded: bool = False,
+                 state: str = "unknown") -> None:
+        self.status = VpnStatus(state=state)
+        self.status_loaded = loaded
+        self.status_stale = False
+        self.pending_state = None
+        self._status_failures = failures
+        self.busy = False
+        self.busy_kind = None
+        self._cancel_pending = False
+        self.cli = types.SimpleNamespace(available=True)
+        self.power = mock.Mock()
+        self.cancel_btn = mock.Mock()
+        self.side_status_title = mock.Mock()
+        self.side_status_sub = mock.Mock()
+        self.status_pill = mock.Mock()
+        self.status_pill.get_style_context.return_value = mock.Mock()
+        self._indicator = None
+        self._last_page = ""
+        self.dashboard = mock.Mock()
+        self.locations_page = mock.Mock()
+
+
+class StatusSummaryTests(unittest.TestCase):
+    def _texts(self, failures: int) -> tuple[str, str, str]:
+        window = _StatusWidgetsWindow(failures)
+        MainWindow._update_status_widgets(window)
+        return (
+            window.side_status_title.set_text.call_args[0][0],
+            window.side_status_sub.set_text.call_args[0][0],
+            window.status_pill.set_text.call_args[0][0],
+        )
+
+    def test_initial_check_is_explicit(self):
+        self.assertEqual(
+            self._texts(0),
+            (_("Проверяем статус…"), _("Спрашиваем adguardvpn-cli"),
+             f"● {_('Проверка…')}"),
+        )
+
+    def test_first_failure_stops_claiming_that_check_is_in_progress(self):
+        self.assertEqual(
+            self._texts(1),
+            (_("Статус неизвестен"), _("Нажмите «Обновить»"),
+             f"● {_('Неизвестно')}"),
+        )
+
+    def test_repeated_failure_names_the_cli_and_the_next_step(self):
+        self.assertEqual(
+            self._texts(2),
+            (_("CLI не отвечает"), _("Проверьте сеть и журнал CLI."),
+             f"● {_('CLI не отвечает')}"),
+        )
+
+
 class StatusStaleTests(unittest.TestCase):
     def test_poll_error_marks_the_last_status_stale(self):
         window = _StatusWindow()
@@ -88,6 +148,14 @@ class StatusStaleTests(unittest.TestCase):
             ),
             "stale",
         )
+
+    def test_repeated_failure_toast_points_to_network_and_cli_log(self):
+        window = _StatusWindow()
+        window._status_failures = 2
+        MainWindow._status_error(
+            window, CliError("timed out", kind="timeout"), False, 0)
+        window.toast.assert_called_once_with(
+            _("CLI не отвечает"), _("Проверьте сеть и журнал CLI."), error=True)
 
     def test_successful_poll_clears_stale(self):
         window = _StatusWindow()
