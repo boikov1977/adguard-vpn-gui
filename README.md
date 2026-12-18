@@ -71,11 +71,11 @@ sudo apt install python3 python3-gi python3-cairo python3-gi-cairo \
 
 ### Вариант 1 — готовый .deb (рекомендуется)
 
-Скачайте `adguard-vpn-gui_1.2.8_all.deb` со страницы
+Скачайте `adguard-vpn-gui_1.2.9_all.deb` со страницы
 [Releases](https://github.com/boikov1977/adguard-vpn-gui/releases) и установите:
 
 ```bash
-sudo apt install ./adguard-vpn-gui_1.2.8_all.deb
+sudo apt install ./adguard-vpn-gui_1.2.9_all.deb
 ```
 
 Пакет ставит приложение в `/usr/lib/adguard-vpn-gui`, лаунчер в
@@ -120,6 +120,51 @@ python3 adguard-vpn-gui.py
 2. Нажмите большую кнопку питания.
 3. Введите пароль root в графическом окне — CLI запускает службу через sudo.
    Пароль не сохраняется ни в файлах, ни в логах.
+
+## Запуск CLI через systemd
+
+Обычно GUI сам запускает `adguardvpn-cli` через sudo. Если VPN должен
+подниматься при загрузке без входа в GUI, CLI можно держать в системном
+systemd-сервисе. Чтобы GUI видел такой VPN и мог им управлять, сервис должен
+писать `vpn.pid`, а `vpn.socket` должен быть доступен пользователю: иначе CLI
+сообщает «VPN active, but status unavailable» (GUI показывает ошибку статуса),
+а попытка подключиться из GUI получает «Socket busy».
+
+Пример `/etc/systemd/system/adguardvpn.service` (замените `USER` и `UID`):
+
+```ini
+[Unit]
+Description=AdGuard VPN (TUN)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HOME=/home/USER
+Environment=XDG_RUNTIME_DIR=/run/user/UID
+ExecStart=/opt/adguardvpn_cli/adguardvpn-cli connect --boot --no-fork --pid-file /home/USER/.local/share/adguardvpn-cli/vpn.pid
+ExecStop=/opt/adguardvpn_cli/adguardvpn-cli disconnect
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Путь к `vpn.pid` должен совпадать с каталогом данных CLI (его показывает
+`adguardvpn-cli config show`; по умолчанию
+`~/.local/share/adguardvpn-cli`). Каталогу данных нужен setgid-бит, чтобы
+созданные root-процессом `vpn.pid` и `vpn.socket` получали группу пользователя:
+
+```bash
+chmod g+s ~/.local/share/adguardvpn-cli
+sudo systemctl daemon-reload
+sudo systemctl enable --now adguardvpn.service
+```
+
+После этого GUI показывает подключение и может отключать/подключать VPN обычным
+образом (через запрос пароля). При отключении из GUI сервис останавливается до
+ручного `sudo systemctl start adguardvpn.service` или перезагрузки.
 
 ## Честный ping
 
@@ -222,7 +267,7 @@ packaging/build-deb.sh
 иконки и метаданные AppStream. Установка:
 
 ```bash
-sudo apt install ./dist/adguard-vpn-gui_1.2.8_all.deb
+sudo apt install ./dist/adguard-vpn-gui_1.2.9_all.deb
 ```
 
 Пакет зависит от `python3-cairo`, `python3-gi-cairo` и `hicolor-icon-theme`
@@ -254,7 +299,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 Пакет в CI не устанавливается: каждый прогон сохраняет `.deb` как artifact,
 а push тега `v*` создаёт или обновляет GitHub Release и прикрепляет к нему
 пакет. Версия берётся из `APP_VERSION`, поэтому CI собирает
-`adguard-vpn-gui_1.2.8_all.deb`.
+`adguard-vpn-gui_1.2.9_all.deb`.
 
 Репозиторий и скриншоты в AppStream-метаданных публичные: ссылки
 `raw.githubusercontent.com/boikov1977/adguard-vpn-gui/main/...` работают.
@@ -265,7 +310,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 python3 -m unittest discover -s tests -v
 ```
 
-438 headless-тестов: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
+482 headless-теста: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
 исключения, матчинг локаций, избранное, геометрия окна, i18n, polling,
 установщик и упаковка. Для запуска не нужен дисплей.
 

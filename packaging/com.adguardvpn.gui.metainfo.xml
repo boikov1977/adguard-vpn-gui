@@ -73,6 +73,18 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.9" date="2026-12-18">
+      <description>
+        <p xml:lang="ru">В README добавлен раздел о запуске CLI через
+          systemd: сервису нужны `--pid-file` и доступный пользователю
+          `vpn.socket` (setgid на каталоге данных), иначе GUI не видит статус
+          и получает «Socket busy».</p>
+        <p>Documented running the CLI under systemd: the service needs
+          `--pid-file` and a user-accessible `vpn.socket` (setgid on the data
+          directory); otherwise the GUI cannot read status and gets
+          "Socket busy".</p>
+      </description>
+    </release>
     <release version="1.2.8" date="2026-12-14">
       <description>
         <p xml:lang="ru">Если CLI не завершает `status` за 20 секунд, но уже
