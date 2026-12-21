@@ -215,6 +215,84 @@ def _says_not_logged_in(text: str) -> bool:
             or "please log in" in low)
 
 
+def _read_boot_time(path: str | Path = "/proc/stat") -> int | None:
+    try:
+        with open(path, encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("btime "):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _matches_pidfile_arg(args: list[str], target: str) -> bool:
+    for index, arg in enumerate(args):
+        if arg == "--pid-file" and index + 1 < len(args):
+            value = args[index + 1]
+        elif arg.startswith("--pid-file="):
+            value = arg.split("=", 1)[1]
+        else:
+            continue
+        if os.path.abspath(os.path.expanduser(value)) == target:
+            return True
+    return False
+
+
+def _find_cli_service_pid(pidfile: Path, proc_dir: str | Path = "/proc") -> int | None:
+    """Find a running ``adguardvpn-cli connect --pid-file <pidfile>`` process."""
+    target = os.path.abspath(str(pidfile))
+    try:
+        entries = os.scandir(proc_dir)
+    except OSError:
+        return None
+    with entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                with open(os.path.join(proc_dir, entry.name, "cmdline"), "rb") as handle:
+                    raw = handle.read()
+            except OSError:
+                continue
+            if not raw:
+                continue
+            argv = [os.fsdecode(part) for part in raw.split(b"\0") if part]
+            if len(argv) < 2:
+                continue
+            if os.path.basename(argv[0]) != "adguardvpn-cli" or argv[1] != "connect":
+                continue
+            if _matches_pidfile_arg(argv[2:], target):
+                return int(entry.name)
+    return None
+
+
+def ensure_systemd_pidfile(pidfile: str | Path | None = None,
+                           proc_dir: str | Path = "/proc",
+                           stat_path: str | Path = "/proc/stat") -> bool:
+    """Restore vpn.pid for a running ``--pid-file`` daemon if it was invalidated.
+
+    adguardvpn-cli deletes vpn.pid as stale when its mtime is older than
+    ``/proc/stat`` btime.  At boot NTP can step the clock forward after the
+    systemd service wrote the file; write the live daemon PID back with a
+    fresh mtime before calling ``status``.  Returns True when the file changed.
+    """
+    path = Path(pidfile) if pidfile is not None else util.CLI_DATA_DIR / "vpn.pid"
+    boot_time = _read_boot_time(stat_path)
+    try:
+        stat = path.stat()
+    except OSError:
+        stat = None
+    if stat is not None and (boot_time is None or int(stat.st_mtime) > boot_time):
+        return False
+    pid = _find_cli_service_pid(path, proc_dir=proc_dir)
+    if pid is None:
+        return False
+    util.atomic_write_text(path, f"{pid}\n", 0o664)
+    log.info("Restored vpn.pid for running CLI PID %s", pid)
+    return True
+
+
 def describe_error(err: Exception) -> tuple[str, str]:
     """Return (short Russian message, helpful next step)."""
     if not isinstance(err, CliError):
@@ -264,6 +342,7 @@ class AdGuardCLI:
         self._cancelable: dict[subprocess.Popen, threading.Event] = {}
         self._active_lock = threading.Lock()
         self._closing = False
+        self._heal_systemd_pidfile = True
 
     # -- discovery -----------------------------------------------------------
     @staticmethod
@@ -465,6 +544,12 @@ class AdGuardCLI:
 
     def status(self, timeout: float = 20,
                cancel_event: threading.Event | None = None) -> VpnStatus:
+        if (getattr(self, "_heal_systemd_pidfile", False)
+                and (cancel_event is None or not cancel_event.is_set())):
+            try:
+                ensure_systemd_pidfile()
+            except Exception as exc:
+                log.debug("Could not refresh vpn.pid: %s", exc)
         try:
             result = self._run(["status"], timeout=timeout, cancel_event=cancel_event)
         except CliError as exc:
