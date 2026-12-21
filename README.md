@@ -71,11 +71,11 @@ sudo apt install python3 python3-gi python3-cairo python3-gi-cairo \
 
 ### Вариант 1 — готовый .deb (рекомендуется)
 
-Скачайте `adguard-vpn-gui_1.2.9_all.deb` со страницы
+Скачайте `adguard-vpn-gui_1.2.10_all.deb` со страницы
 [Releases](https://github.com/boikov1977/adguard-vpn-gui/releases) и установите:
 
 ```bash
-sudo apt install ./adguard-vpn-gui_1.2.9_all.deb
+sudo apt install ./adguard-vpn-gui_1.2.10_all.deb
 ```
 
 Пакет ставит приложение в `/usr/lib/adguard-vpn-gui`, лаунчер в
@@ -161,6 +161,15 @@ chmod g+s ~/.local/share/adguardvpn-cli
 sudo systemctl daemon-reload
 sudo systemctl enable --now adguardvpn.service
 ```
+
+Официальный CLI удаляет `vpn.pid`, если его mtime старше времени загрузки
+(`btime` в `/proc/stat`), считая файл оставшимся с прошлой загрузки. При старте
+системы NTP может перевести часы вперёд уже после запуска
+`adguardvpn.service`, и тогда первый же `adguardvpn-cli status` удаляет живой
+`vpn.pid` — GUI показывает «VPN отключён», хотя туннель работает. Поэтому GUI
+перед опросом `status` сам проверяет `vpn.pid` и, если файл пропал или устарел,
+восстанавливает его по процессу `adguardvpn-cli connect … --pid-file …`.
+Дополнительный watchdog-сервис для этого не нужен.
 
 После этого GUI показывает подключение и может отключать/подключать VPN обычным
 образом (через запрос пароля). При отключении из GUI сервис останавливается до
@@ -267,7 +276,7 @@ packaging/build-deb.sh
 иконки и метаданные AppStream. Установка:
 
 ```bash
-sudo apt install ./dist/adguard-vpn-gui_1.2.9_all.deb
+sudo apt install ./dist/adguard-vpn-gui_1.2.10_all.deb
 ```
 
 Пакет зависит от `python3-cairo`, `python3-gi-cairo` и `hicolor-icon-theme`
@@ -299,7 +308,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 Пакет в CI не устанавливается: каждый прогон сохраняет `.deb` как artifact,
 а push тега `v*` создаёт или обновляет GitHub Release и прикрепляет к нему
 пакет. Версия берётся из `APP_VERSION`, поэтому CI собирает
-`adguard-vpn-gui_1.2.9_all.deb`.
+`adguard-vpn-gui_1.2.10_all.deb`.
 
 Репозиторий и скриншоты в AppStream-метаданных публичные: ссылки
 `raw.githubusercontent.com/boikov1977/adguard-vpn-gui/main/...` работают.
@@ -310,7 +319,7 @@ appstreamcli validate --no-net packaging/com.adguardvpn.gui.metainfo.xml
 python3 -m unittest discover -s tests -v
 ```
 
-482 headless-теста: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
+493 headless-теста: парсеры CLI, `tunnel.log`, история замеров, список UnRKN,
 исключения, матчинг локаций, избранное, геометрия окна, i18n, polling,
 установщик и упаковка. Для запуска не нужен дисплей.
 

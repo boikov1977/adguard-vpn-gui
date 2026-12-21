@@ -73,6 +73,18 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.10" date="2026-12-21">
+      <description>
+        <p xml:lang="ru">GUI восстанавливает `vpn.pid` systemd-сервиса CLI
+          перед опросом `status`, если файл пропал или его mtime старше
+          `btime` после синхронизации часов NTP. Статус больше не показывает
+          «VPN отключён» при работающем туннеле.</p>
+        <p>The GUI restores the systemd-started CLI's `vpn.pid` before
+          polling `status` when the file is missing or older than `btime`
+          after an NTP clock step, so a live tunnel no longer shows as
+          disconnected.</p>
+      </description>
+    </release>
     <release version="1.2.9" date="2026-12-18">
       <description>
         <p xml:lang="ru">В README добавлен раздел о запуске CLI через
